@@ -92,7 +92,7 @@ var Api = (function () {
   }
 
   function publicUser(u) { return { username: u.username, name: u.name, role: u.role, dept: u.dept || '', person: u.person || '', active: u.active !== false, mustChange: !!u.mustChange }; }
-  function strong(p) { need(String(p || '').length >= 10, 'الباسورد لازم يكون 10 حروف أو أكتر'); need(String(p).length <= 200, 'الباسورد طويل زيادة'); }
+  function strong(p) { need(String(p || '').length >= 5, 'الباسورد لازم يكون 5 حروف أو أرقام على الأقل'); need(String(p).length <= 200, 'الباسورد طويل زيادة'); }
   function setPw(st, u, p) { u.salt = st.uid(); u.hash = st.hash(p, u.salt); u.ver = (u.ver || 0) + 1; }
 
   var H = {
@@ -344,7 +344,7 @@ var Api = (function () {
   function open(st, u) { var t = st.uid() + st.uid(); st.session(t, { u: u.username, v: u.ver }); return t; }
   function login(st, p) {
     var name = clip(p.username, 40).toLowerCase(), tries = st.tries(name);
-    need(tries < 6, 'محاولات كتير غلط. جرّب تاني بعد 15 دقيقة');
+    need(tries < 5, 'محاولات كتير غلط. جرّب تاني بعد نص ساعة');
     var u = st.user(name), h = st.hash(String(p.password || '').slice(0, 200), u ? u.salt : 'x');
     if (!u || u.active === false || u.hash !== h) { st.tries(name, tries + 1); fail('اليوزر أو الباسورد غلط'); }
     st.tries(name, 0);

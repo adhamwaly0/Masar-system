@@ -16,6 +16,8 @@
 
 `setup` بتضيف للشيت تبويبات `Requests` و `Renewals` و `KPI Reviews` و `KPI History` و `KPI Settings` و `Activity` وتبويب مخفي `_Snapshot`، وعمودين للجرافيك في آخر `Clients Master` و `Lists`. متغيّرش أسماء الأعمدة.
 
+أقل طول للباسورد 5 حروف أو أرقام، والحساب بيقفل نص ساعة بعد 5 محاولات غلط.
+
 ### نشر الصفحة
 Settings ثم Pages ثم Deploy from a branch ثم `main`. على الخطة المجانية GitHub Pages محتاج الريبو يبقى Public.
 

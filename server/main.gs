@@ -184,7 +184,7 @@ function SheetStore() {
       if (v === undefined) { var s = cache.get(k); if (s) cache.put(k, s, CFG.SESSION_SEC); return s ? JSON.parse(s) : null; }
       if (v === null) cache.remove(k); else cache.put(k, JSON.stringify(v), CFG.SESSION_SEC);
     },
-    tries: function (u, v) { var k = 'try:' + Utilities.base64Encode(u, Utilities.Charset.UTF_8); if (v === undefined) return +cache.get(k) || 0; cache.put(k, String(v), 900); },
+    tries: function (u, v) { var k = 'try:' + Utilities.base64Encode(u, Utilities.Charset.UTF_8); if (v === undefined) return +cache.get(k) || 0; cache.put(k, String(v), 1800); },
     today: function () { return Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd'); },
     now: function () { return Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd HH:mm'); },
     sheetUrl: function () { return ss.getUrl(); },

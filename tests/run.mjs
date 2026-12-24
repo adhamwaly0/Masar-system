@@ -107,6 +107,7 @@ t('login: lockout, forced change, revoked sessions', () => {
   const next = h({ action: 'password', token, old: 'temporary-pw', next: 'my-new-password' }).token;
   bad(() => h({ action: 'data', token }), /سجّل/); assert.ok(h({ action: 'data', token: next }).clients); bad(() => h({ action: 'constructor', token: next }), /غير معروف/);
   for (let i = 0; i < 6; i++) try { h({ action: 'login', username: 'admin', password: 'x' }); } catch {}
-  bad(() => h({ action: 'login', username: 'admin', password: 'my-new-password' }), /15/);
+  bad(() => h({ action: 'login', username: 'admin', password: 'my-new-password' }), /نص ساعة/);
+  bad(() => { const s2 = MemStore(seed()); Api.run(s2, { username: 'admin', role: 'admin', name: 'A' }, { action: 'userSave', isNew: true, username: 'x12', role: 'admin', password: '1234' }); }, /5 حروف/);
 });
 console.log(n + ' passed');
