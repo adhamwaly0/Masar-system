@@ -41,6 +41,9 @@
   async function refresh() { S.data = await call('data'); S.at = Date.now(); render(); }
   async function save(action, p, done) { await act(async function () { await call(action, p); close(); S.kpi = null; await refresh(); }, done); }
 
+  function theme(v) { if (v) { store('massar_theme', v); document.documentElement.dataset.theme = v; } return document.documentElement.dataset.theme; }
+  if (store('massar_theme') === 'light') document.documentElement.dataset.theme = 'light';
+
   /* ---------- login ---------- */
   function login(msg) {
     var api = apiUrl();
@@ -57,7 +60,7 @@
 
   /* ---------- shell ---------- */
   function nav() {
-    var v = [['home', 'نظرة عامة'], ['clients', 'العملاء'], ['requests', 'الطلبات'], ['renewals', 'التجديدات'], ['kpi', admin() || Core.isLead(S.data.me.dept) ? 'KPI الفريق' : 'الـ KPI بتاعي']];
+    var v = [['home', 'الداش بورد'], ['clients', 'العملاء'], ['requests', 'الطلبات'], ['renewals', 'التجديدات'], ['kpi', admin() || Core.isLead(S.data.me.dept) ? 'KPI الفريق' : 'الـ KPI بتاعي']];
     if (admin()) v.push(['import', 'رفع شيت'], ['users', 'اليوزرات'], ['settings', 'إعدادات KPI']);
     return v;
   }
@@ -66,7 +69,7 @@
     var keep = document.activeElement && document.activeElement.id, pos = keep && document.activeElement.selectionStart;
     var late = S.data.requests.filter(isLate).length, me = S.data.me;
     $('#app').innerHTML = '<aside><img src="assets/logo-white.svg" alt="Massar Group"><nav>' + nav().map(function (n) { return '<button data-act="go" data-v="' + n[0] + '"' + (S.view === n[0] ? ' aria-current="page"' : '') + '>' + n[1] + (n[0] === 'requests' && late ? '<b class="num">' + late + '</b>' : '') + '</button>'; }).join('') + '</nav>' +
-      '<div class="me"><strong>' + h(me.name) + '</strong><span>' + (me.role === 'admin' ? 'صلاحية كاملة' : h(Core.FIELD[me.dept].label)) + '</span>' + (S.demo ? '<button data-act="exit">خروج من التجربة</button>' : '<button data-act="pw">تغيير الباسورد</button><button data-act="logout">خروج</button>') + '</div></aside><main>' +
+      '<div class="me"><strong>' + h(me.name) + '</strong><span>' + (me.role === 'admin' ? 'صلاحية كاملة' : h(Core.FIELD[me.dept].label)) + '</span>' + '<button data-act="theme">' + (theme() === 'light' ? 'الوضع الداكن' : 'الوضع الفاتح') + '</button>' + (S.demo ? '<button data-act="exit">خروج من التجربة</button>' : '<button data-act="pw">تغيير الباسورد</button><button data-act="logout">خروج</button>') + '</div></aside><main>' +
       (S.demo ? '<div class="demo"><span>نسخة تجربة: كل الأسماء والأرقام هنا وهمية.</span><label>شوف السيستم كـ <select data-ch="persona">' + S.personas.map(function (p, i) { return '<option value="' + i + '"' + (p === S.persona ? ' selected' : '') + '>' + h(p.name) + '</option>'; }).join('') + '</select></label></div>' : '') +
       '<div id="view">' + V[S.view]() + '</div></main>';
     if (keep && $('#' + keep)) { var el = $('#' + keep); el.focus(); try { el.setSelectionRange(pos, pos); } catch (e) { /* not a text field */ } }
@@ -100,17 +103,14 @@
   /* ---------- views ---------- */
   var V = {
     home: function () {
-      loadKpi(); var d = S.data, live = d.clients.filter(function (c) { return c.status !== 'Churned'; }), due = dueList(), late = d.requests.filter(isLate), risk = live.filter(function (c) { return c.health === 'At Risk' || c.health === 'Critical'; });
+      loadKpi(); var d = S.data, live = d.clients.filter(function (c) { return c.status !== 'Churned'; }), due = dueList(), late = d.requests.filter(isLate), risk = live.filter(atRisk);
       var k = S.kpi, target = d.settings['target.renewal'], mine = k && !admin() ? k.rows.filter(function (r) { return r.dept === d.me.dept && r.person === d.me.person; })[0] : null, rate = k ? (admin() ? k.company.rate : mine ? mine.parts.renewal.value : null) : undefined;
       var tiles = '<section class="tiles"><button data-act="go" data-v="kpi" class="hero"><span>' + (admin() ? 'نسبة تجديد الشركة' : 'نسبة التجديد بتاعتك') + ' · ' + PER[S.per] + '</span><strong>' + (rate === undefined ? '…' : rate === null ? '—' : pct(rate)) + '</strong><em>' + (rate === null ? 'مفيش باقات اتحسمت في الفترة' : 'التارجت ' + pct(target)) + '</em></button>' +
         [['عملاء شغالين', live.length, 'clients'], ['باقات محتاجة تجديد', due.length, 'renewals'], ['طلبات متأخرة', late.length, 'requests'], ['حسابات في خطر', risk.length, 'clients']].map(function (x) { return '<button data-act="go" data-v="' + x[2] + '"><span>' + x[0] + '</span><strong class="num">' + x[1] + '</strong></button>'; }).join('') + '</section>';
-      var todo = due.slice(0, 7).map(function (c) { return '<li data-act="client" data-id="' + h(c.id) + '" tabindex="0"><b>' + h(c.brand || c.name) + '</b><span>الباقة ' + days(left(c)) + '</span>' + tag(c.pkg) + '</li>'; })
-        .concat(late.slice(0, 7).map(function (r) { return '<li data-act="request" data-id="' + h(r.id) + '" tabindex="0"><b>' + h(r.title) + '</b><span>' + h(r.brand) + ' · ' + h(r.assignee || r.leader) + ' · ' + days(Core.diffDays(r.due, d.today)) + '</span>' + tag('متأخر', 'bad') + '</li>'; }));
-      var side = '';
-      if (admin() && k) side = '<section class="panel"><h2>نسبة التجديد حسب القسم</h2>' + Object.keys(Core.GROUPS).map(function (g) {
-        var a = k.rows.filter(function (r) { return r.dept === Core.GROUPS[g].member; }).reduce(function (a, r) { return [a[0] + r.parts.renewal.ok, a[1] + r.parts.renewal.n]; }, [0, 0]);
-        return '<div class="line"><span>' + Core.GROUPS[g].label + '</span>' + bar(a[1] ? a[0] / a[1] * 100 : null, target) + '</div>'; }).join('') + '<p class="note">العلامة الحمرا هي التارجت. عميل ملوش حد من القسم مبيتحسبش عليه.</p></section>';
-      return head('نظرة عامة', perPick()) + tiles + '<div class="two"><section class="panel"><h2>محتاج تصرف دلوقتي</h2>' + (todo.length ? '<ul class="todo">' + todo.join('') + '</ul>' : empty('مفيش تجديدات قريبة ولا طلبات متأخرة.')) + '</section><div>' + side + quality() + '</div></div>';
+      var todo = due.slice(0, 5).map(function (c) { return '<li data-act="client" data-id="' + h(c.id) + '" tabindex="0"><b>' + h(c.brand || c.name) + '</b><span>الباقة ' + days(left(c)) + '</span>' + tag(c.pkg) + '</li>'; })
+        .concat(late.slice(0, 5).map(function (r) { return '<li data-act="request" data-id="' + h(r.id) + '" tabindex="0"><b>' + h(r.title) + '</b><span>' + h(r.brand) + ' · ' + h(r.assignee || r.leader) + ' · ' + days(Core.diffDays(r.due, d.today)) + '</span>' + tag('متأخر', 'bad') + '</li>'; }));
+      return head('الداش بورد', perPick()) + tiles + '<div class="dash">' + trend() + byDept(k, target) + workload(live) + mix(live) +
+        '<section class="panel"><h2>محتاج تصرف دلوقتي</h2>' + (todo.length ? '<ul class="todo">' + todo.join('') + '</ul>' : empty('مفيش تجديدات قريبة ولا طلبات متأخرة.')) + '</section><div class="stack">' + reqStats() + top(k) + quality() + '</div></div>';
     },
     clients: function () {
       var f = S.f, q = Core.norm(f.q), list = S.data.clients.filter(function (c) {
@@ -176,6 +176,53 @@
         '<section class="panel"><h2>التارجت والأوزان</h2><p>مجموع أوزان كل وظيفة لازم يكون 100. تحقيق التارجت بالظبط بيدي 80 درجة من 100. الأوزان الحالية اقتراح مبدئي لحد ما تعتمدها.</p><div class="scroll"><table class="weights"><thead><tr><th></th>' + Core.KEYS.map(function (k) { return '<th>' + Core.KPIS[k] + '</th>'; }).join('') + '<th>المجموع</th></tr></thead><tbody><tr class="target"><th>التارجت %</th>' + Core.KEYS.map(function (k) { return '<td>' + n('target.' + k) + '</td>'; }).join('') + '<td></td></tr>' + Core.DEPTS.map(function (d) { return '<tr data-w="' + d + '"><th>' + h(Core.FIELD[d].label) + '</th>' + Core.KEYS.map(function (k) { return '<td>' + n('w.' + d + '.' + k, 1) + '</td>'; }).join('') + '<td class="num total">' + Core.KEYS.reduce(function (a, k) { return a + s['w.' + d + '.' + k]; }, 0) + '</td></tr>'; }).join('') + '</tbody></table></div></section>';
     }
   };
+  /* ---------- dashboard panels ---------- */
+  function atRisk(c) { return c.health === 'At Risk' || c.health === 'Critical'; }
+  var MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+  function trend() { // package results of the last six months, for the clients this person can see
+    var m0 = S.data.today.slice(0, 7) + '-01', list = [5, 4, 3, 2, 1, 0].map(function (n) {
+      var a = Core.addMonths(m0, -n), t = Core.tally(Core.renewalItems(S.data, S.data.settings, a, Core.addDays(Core.addMonths(a, 1), -1), S.data.today)); t.name = MONTHS[+a.slice(5, 7) - 1]; t.off = t.lost + t.overdue; return t;
+    }), max = Math.max.apply(null, list.map(function (t) { return t.base; }));
+    return '<section class="panel ' + (!admin() && Core.isLead(S.data.me.dept) ? 's12' : 's7') + '"><div class="phead"><h2>التجديدات آخر 6 شهور</h2><div class="legend"><span><i></i>اتجدد</span><span><i class="l"></i>مجددش</span></div></div>' + (max ? '<div class="cols">' + list.map(function (t) {
+      function seg(n, c) { return n ? '<i' + c + ' style="height:' + n / max * 100 + '%"></i>' : ''; }
+      return '<div class="col" tabindex="0" data-tip="' + t.name + '\nاتجدد: ' + t.renewed + '\nمجددش: ' + t.lost + '\nخلص من غير قرار: ' + t.overdue + (t.uncollected ? '\nمستني التحصيل: ' + t.uncollected : '') + '"><b>' + (t.rate === null ? '' : pct(Math.round(t.rate))) + '</b><div class="plot">' + seg(t.renewed, '') + seg(t.off, ' class="l"') + '</div><footer>' + t.name + '<br>' + (t.base ? '<bdi class="num">' + t.renewed + '</bdi> من <bdi class="num">' + t.base + '</bdi>' : '—') + '</footer></div>';
+    }).join('') + '</div>' : empty('الرسم هيظهر أول ما تتسجل تجديدات أو تخلص باقات.')) + '</section>';
+  }
+  function byDept(k, target) {
+    if (!admin()) return '';
+    return '<section class="panel s5"><h2>نسبة التجديد حسب القسم</h2>' + (k ? Object.keys(Core.GROUPS).map(function (g) {
+      var a = k.rows.filter(function (r) { return r.dept === Core.GROUPS[g].member; }).reduce(function (a, r) { return [a[0] + r.parts.renewal.ok, a[1] + r.parts.renewal.n]; }, [0, 0]);
+      return '<div class="line"><span>' + Core.GROUPS[g].label + '</span>' + bar(a[1] ? a[0] / a[1] * 100 : null, target) + '</div>'; }).join('') + '<p class="note">العلامة الحمرا هي التارجت. عميل ملوش حد من القسم مبيتحسبش عليه.</p>' : empty('بيحسب…')) + '</section>';
+  }
+  function workload(live) { // same idea as the workload tables in the sheet's Dashboard tab
+    if (!admin() && !Core.isLead(S.data.me.dept)) return '';
+    var ds = Core.DEPTS.filter(function (d) { return S.data.people[d].length && live.some(function (c) { return c[d]; }); }); if (!ds.length) return '';
+    if (ds.indexOf(S.wd) < 0) { var own = admin() ? 'am' : Core.GROUPS[Core.groupOf(S.data.me.dept)].member; S.wd = ds.indexOf(own) >= 0 ? own : ds[0]; }
+    var names = {}, rows; ds.forEach(function (d) { names[d] = Core.FIELD[d].label; });
+    rows = S.data.people[S.wd].map(function (p) { var l = live.filter(function (c) { return c[S.wd] === p; }), g = Core.groupOf(S.wd); return { p: p, n: l.length, risk: l.filter(atRisk).length, due: l.filter(function (c) { return c.end && left(c) <= 30; }).length, late: S.data.requests.filter(function (r) { return isLate(r) && r.group === g && (Core.isLead(S.wd) ? r.leader === p : r.assignee === p); }).length }; }).filter(function (r) { return admin() || r.n; }).sort(function (a, b) { return b.n - a.n; });
+    var max = Math.max.apply(null, rows.map(function (r) { return r.n; }).concat(1));
+    return '<section class="panel s7"><div class="phead"><h2>حمل الشغل على الفريق</h2><select data-ch="wd" aria-label="الوظيفة">' + opts(ds, S.wd, undefined, names) + '</select></div><div class="scroll"><table><thead><tr><th>الشخص</th><th>العملاء</th><th>تجديد قريب</th><th>في خطر</th><th>طلبات متأخرة</th></tr></thead><tbody>' + rows.map(function (r) {
+      return '<tr data-tip="' + h(r.p) + ': ' + r.n + ' عميل"><td>' + h(r.p) + '</td><td style="width:42%"><span class="barrow" style="grid-template-columns:24px 1fr"><bdi class="num">' + r.n + '</bdi><span class="bar"><i style="width:' + r.n / max * 100 + '%"></i></span></span></td><td class="num">' + r.due + '</td><td class="num">' + r.risk + '</td><td class="num">' + r.late + '</td></tr>'; }).join('') + '</tbody></table></div></section>';
+  }
+  function mix(live) {
+    function part(t, key, order) {
+      var n = {}; live.forEach(function (c) { var v = c[key] || ''; n[v] = (n[v] || 0) + 1; });
+      var ks = Object.keys(n).sort(function (a, b) { return !a - !b || (order ? order.indexOf(a) - order.indexOf(b) : n[b] - n[a]); });
+      return '<div><h3>' + t + '</h3>' + ks.map(function (v) { return '<div class="mrow" data-tip="' + h(v ? tr(v) : 'غير محدد') + ': ' + n[v] + ' من ' + live.length + ' عميل"><span>' + (v ? h(tr(v)) : '<span class="nil">غير محدد</span>') + '</span><span class="bar"><i style="width:' + n[v] / live.length * 100 + '%"></i></span><span class="num">' + n[v] + '</span></div>'; }).join('') + '</div>';
+    }
+    return '<section class="panel s5"><h2>توزيع العملاء</h2>' + (live.length ? '<div class="mix">' + part('حالة الباقة', 'pkg', ['Active', 'Renewal Due', 'Expired']) + part('صحة الحساب', 'health', ['Good', 'At Risk', 'Critical']) + part('الشركة', 'company') + part('التصنيف', 'category') + '</div>' : empty('لسه مفيش عملاء.')) + '</section>';
+  }
+  function reqStats() {
+    var R = S.data.requests; if (!R.length) return '<section class="panel"><h2>الطلبات حسب القسم</h2>' + empty('لسه مفيش طلبات بين الأكونت والتيك.') + '</section>';
+    return '<section class="panel"><h2>الطلبات حسب القسم</h2><div class="scroll"><table><thead><tr><th>القسم</th><th>مفتوح</th><th>متأخر</th><th>مستني القبول</th><th>في الميعاد</th></tr></thead><tbody>' + Object.keys(Core.GROUPS).map(function (g) {
+      var l = R.filter(function (r) { return r.group === g; }), p = period(S.per), due = l.filter(function (r) { return r.status !== 'Cancelled' && r.due >= p[0] && r.due <= p[1] && (r.delivered || r.due < S.data.today); }), ok = due.filter(function (r) { return r.delivered && r.delivered.slice(0, 10) <= r.due; }).length, lt = l.filter(isLate).length;
+      return '<tr><td>' + Core.GROUPS[g].label + '</td><td class="num">' + l.filter(isOpen).length + '</td><td>' + (lt ? tag(String(lt), 'bad') : '<span class="num">0</span>') + '</td><td class="num">' + l.filter(function (r) { return r.status === 'Delivered'; }).length + '</td><td>' + pct(due.length ? ok / due.length * 100 : null) + '</td></tr>'; }).join('') + '</tbody></table></div></section>';
+  }
+  function top(k) {
+    if (!admin() && !Core.isLead(S.data.me.dept)) return '';
+    var l = k ? k.rows.filter(function (r) { return r.score !== null && !Core.isLead(r.dept); }).sort(function (a, b) { return b.score - a.score; }).slice(0, 5) : [];
+    return '<section class="panel"><h2>أعلى 5 نتايج KPI · ' + PER[S.per] + '</h2>' + (l.length ? '<ul class="todo">' + l.map(function (r) { return '<li data-act="person" data-d="' + r.dept + '" data-p="' + h(r.person) + '" tabindex="0"><b>' + h(r.person) + '</b><span>' + h(Core.FIELD[r.dept].label) + ' · تجديد ' + pct(r.parts.renewal.value) + '</span><strong class="num tag ' + (r.score >= 70 ? 'ok' : r.score >= 60 ? 'warn' : 'bad') + '">' + Math.round(r.score) + '</strong></li>'; }).join('') + '</ul>' : empty(k ? 'النتايج هتظهر لما يبقى فيه بيانات كفاية عن الفريق.' : 'بيحسب…')) + '</section>';
+  }
   function quality() { // gaps in the sheet that would make the numbers wrong
     if (!account()) return '';
     var L = S.data.clients.filter(function (c) { return c.status !== 'Churned'; }), need = { amtl: 1, am: 1 }, x = [], ids = {}, dup = 0;
@@ -273,7 +320,7 @@
 
   /* ---------- events ---------- */
   var A = {
-    demo: startDemo, unlink: function () { store('massar_api', null); login(); }, close: close, exit: function () { S.demo = null; S.data = null; S.users = null; S.imp = null; login(); },
+    theme: function () { theme(theme() === 'light' ? 'dark' : 'light'); render(); }, demo: startDemo, unlink: function () { store('massar_api', null); login(); }, close: close, exit: function () { S.demo = null; S.data = null; S.users = null; S.imp = null; login(); },
     go: function (e) { S.view = e.dataset.v; if (S.view === 'users') S.users = null; render(); window.scrollTo(0, 0); }, refresh: function () { act(refresh, 'اتحدّث من الشيت'); },
     client: function (e) { showClient(e.dataset.id); }, newclient: function () { clientForm(); }, editclient: function (e) { clientForm(e.dataset.id); }, renew: function (e) { renewForm(e.dataset.id); },
     newreq: function (e) { reqForm(e.dataset.id); }, request: function (e) { showReq(e.dataset.id); }, person: function (e) { showPerson(e.dataset.d, e.dataset.p); }, kd: function (e) { S.kd = e.dataset.v; render(); },
@@ -298,7 +345,7 @@
     user: function (v, f) { S.users = null; save('userSave', Object.assign(v, { isNew: !f.dataset.id, active: !!v.active }), 'اتحفظ اليوزر'); }
   };
   var CH = {
-    persona: function (e) { S.persona = S.personas[+e.value]; S.view = 'home'; S.kpi = null; S.users = null; act(refresh); }, status: function (e) { S.f.status = e.value; render(); }, pkg: function (e) { S.f.pkg = e.value; render(); }, who: function (e) { S.f.who = e.value; render(); },
+    wd: function (e) { S.wd = e.value; render(); }, persona: function (e) { S.persona = S.personas[+e.value]; S.view = 'home'; S.kpi = null; S.users = null; act(refresh); }, status: function (e) { S.f.status = e.value; render(); }, pkg: function (e) { S.f.pkg = e.value; render(); }, who: function (e) { S.f.who = e.value; render(); },
     rgroup: function (e) { S.rf.group = e.value; render(); }, rmine: function (e) { S.rf.mine = e.value; render(); }, rdone: function (e) { S.rf.done = e.checked; render(); }, per: function (e) { var p = period(S.per); S.per = e.value; if (S.per === 'c') S.custom = { from: p[0], to: p[1] }; render(); },
     from: function (e) { S.custom.from = e.value; render(); }, to: function (e) { S.custom.to = e.value; render(); }, rtype: function (e) { save('renewalSet', { id: e.dataset.id, type: e.value }, 'اتحفظ'); },
     file: function (e) { if (e.files[0]) readFile(e.files[0]); }, isheet: function (e) { pickSheet(+e.value); render(); }, imap: function (e) { var i = S.imp; i.map = i.map.map(function (k) { return k === e.value ? '' : k; }); i.map[+e.dataset.n] = e.value; i.plan = null; render(); }, iadd: function (e) { S.imp.addPeople = e.checked; S.imp.plan = null; render(); },
@@ -312,6 +359,12 @@
     if (ev.target.classList.contains('w')) { var r = ev.target.closest('tr'), s = $$('.w', r).reduce(function (a, i) { return a + (+i.value || 0); }, 0); $('.total', r).textContent = s; $('.total', r).classList.toggle('off', s !== 100); }
   });
   document.addEventListener('submit', function (ev) { ev.preventDefault(); var f = ev.target, v = {}; new FormData(f).forEach(function (x, k) { v[k] = x; }); if (FORMS[f.dataset.form]) FORMS[f.dataset.form](v, f, ev.submitter); });
+  function tip(ev) {
+    var e = ev.target.closest && ev.target.closest('[data-tip]'), t = $('#tip'); if (!e) { t.style.display = 'none'; return; }
+    var b = e.getBoundingClientRect(); t.textContent = e.dataset.tip; t.style.display = 'block';
+    t.style.top = Math.max(6, b.top - t.offsetHeight - 6) + 'px'; t.style.left = Math.min(innerWidth - t.offsetWidth - 6, Math.max(6, b.left + b.width / 2 - t.offsetWidth / 2)) + 'px';
+  }
+  document.addEventListener('mouseover', tip); document.addEventListener('focusin', tip); document.addEventListener('scroll', function () { $('#tip').style.display = 'none'; }, true);
   document.addEventListener('dragover', function (ev) { ev.preventDefault(); }); document.addEventListener('drop', function (ev) { ev.preventDefault(); if (ev.target.closest('#drop') && ev.dataTransfer.files[0]) readFile(ev.dataTransfer.files[0]); });
 
   // Sheet edits show up by themselves: re-read every 90 seconds while the page is visible and nobody is typing.
