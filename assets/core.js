@@ -1,0 +1,207 @@
+/* Massar — shared core: field map, permissions, renewals and KPI engine.
+ * Runs unchanged in the browser (demo mode), in Node (tests) and in Google Apps Script (the real server). */
+var Core = (function () {
+  'use strict';
+
+  /* ---------- fields of "Clients Master" ---------- */
+  var F = [
+    // key, sheet header, Arabic label, type, other headers accepted on upload
+    ['id', 'Client ID', 'كود العميل', 'text', ['id', 'code', 'كود العميل', 'كود']],
+    ['name', 'Client Name', 'اسم العميل', 'text', ['client', 'name', 'اسم العميل', 'العميل']],
+    ['brand', 'Brand / Store Name', 'البراند / المتجر', 'text', ['brand', 'store', 'store name', 'brand name', 'البراند', 'المتجر', 'اسم المتجر']],
+    ['company', 'Company', 'الشركة', 'opt', ['الشركة']],
+    ['category', 'Client Category', 'تصنيف العميل', 'opt', ['category', 'client type', 'التصنيف', 'نوع العميل']],
+    ['industry', 'Industry', 'المجال', 'opt', ['المجال', 'النشاط']],
+    ['platform', 'Platform', 'المنصة', 'opt', ['المنصة']],
+    ['link', 'Store / Website Link', 'لينك المتجر', 'url', ['store link', 'website', 'link', 'لينك المتجر', 'الرابط']],
+    ['amtl', 'AM Team Leader', 'تيم ليدر الأكونت', 'person', ['account team leader']],
+    ['am', 'Account Manager', 'الأكونت مانجر', 'person', ['account', 'am', 'الاكونت', 'الأكونت']],
+    ['mtl', 'Media Team Leader', 'تيم ليدر الميديا', 'person', []],
+    ['mb', 'Media Buyer', 'الميديا باير', 'person', ['media']],
+    ['stl', 'Social Team Leader', 'تيم ليدر السوشيال', 'person', []],
+    ['sm', 'Social Media', 'السوشيال ميديا', 'person', ['social']],
+    ['setl', 'SEO Team Leader', 'تيم ليدر الـ SEO', 'person', []],
+    ['seo', 'SEO', 'الـ SEO', 'person', ['seo specialist']],
+    ['scope', 'Service Scope', 'الخدمات', 'opt', ['service', 'services', 'الخدمة', 'الخدمات']],
+    ['duration', 'Package Duration (Months)', 'مدة الباقة (شهور)', 'opt', ['duration', 'package duration', 'المدة', 'مدة الباقة']],
+    ['start', 'Start Date', 'بداية الباقة', 'date', ['start', 'تاريخ البداية']],
+    ['handover', 'Handover Date', 'تاريخ التسليم للتيك', 'date', ['handover', 'تاريخ التسليم']],
+    ['end', 'End Date', 'نهاية الباقة', 'date', ['end', 'تاريخ النهاية']],
+    ['status', 'Client Status', 'حالة العميل', 'opt', ['status', 'الحالة', 'حالة العميل']],
+    ['priority', 'Priority', 'الأولوية', 'opt', ['الأولوية']],
+    ['health', 'Account Health', 'صحة الحساب', 'opt', ['health']],
+    ['contact', 'Client Contact Person', 'مسؤول التواصل', 'text', ['contact', 'contact person']],
+    ['phone', 'Contact Number / Group', 'رقم / جروب التواصل', 'text', ['phone', 'contact number', 'whatsapp', 'رقم الموبايل']],
+    ['updated', 'Last Update', 'آخر متابعة', 'date', ['last update', 'آخر متابعة']],
+    ['notes', 'Notes', 'ملاحظات', 'long', ['notes', 'ملاحظات']],
+    ['drive', 'Drive Link', 'لينك الدرايف', 'url', ['drive', 'لينك الدرايف']],
+    ['gtl', 'Graphic Team Leader', 'تيم ليدر الجرافيك', 'person', []],
+    ['gd', 'Graphic Designer', 'الجرافيك ديزاينر', 'person', ['designer', 'graphic']]
+  ].map(function (a) { return { key: a[0], header: a[1], label: a[2], type: a[3], alias: a[4] }; });
+  var FIELD = {}; F.forEach(function (f) { FIELD[f.key] = f; });
+
+  /* ---------- departments ---------- */
+  var GROUPS = {
+    account: { label: 'الأكونت', lead: 'amtl', member: 'am' },
+    media: { label: 'الميديا', lead: 'mtl', member: 'mb' },
+    social: { label: 'السوشيال ميديا', lead: 'stl', member: 'sm' },
+    seo: { label: 'SEO', lead: 'setl', member: 'seo' },
+    graphic: { label: 'الجرافيك', lead: 'gtl', member: 'gd' }
+  };
+  var DEPTS = ['amtl', 'am', 'mtl', 'mb', 'stl', 'sm', 'setl', 'seo', 'gtl', 'gd'];
+  function groupOf(dept) { for (var g in GROUPS) if (GROUPS[g].lead === dept || GROUPS[g].member === dept) return g; return ''; }
+  function isLead(dept) { var g = groupOf(dept); return !!g && GROUPS[g].lead === dept; }
+
+  /* ---------- dates: always yyyy-mm-dd strings ---------- */
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function ms(d) { var p = d.split('-'); return Date.UTC(+p[0], +p[1] - 1, +p[2]); }
+  function iso(t) { var d = new Date(t); return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()); }
+  function addDays(d, n) { return iso(ms(d) + n * 864e5); }
+  function diffDays(a, b) { return Math.round((ms(a) - ms(b)) / 864e5); }
+  function addMonths(d, n) { // same result as EDATE in the sheet
+    var p = d.split('-'), y = +p[0], m = +p[1] - 1 + (+n), day = +p[2];
+    var last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    return iso(Date.UTC(y, m, Math.min(day, last)));
+  }
+  function parseDate(v) {
+    if (v === null || v === undefined || v === '') return '';
+    if (typeof v === 'number' || /^\d{5}(\.\d+)?$/.test(v)) { v = +v; return v > 30000 && v < 80000 ? iso(Date.UTC(1899, 11, 30) + Math.floor(v) * 864e5) : ''; }
+    var s = String(v).trim(), m, y, mo, d;
+    if ((m = s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+    else if ((m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})/))) { d = +m[1]; mo = +m[2]; y = +m[3]; } // dd/mm/yyyy, as in the sheet
+    else return '';
+    var out = iso(Date.UTC(y, mo - 1, d));
+    return out === y + '-' + pad(mo) + '-' + pad(d) ? out : '';
+  }
+
+  /* ---------- clients ---------- */
+  function isExample(c) { return /^\(EXAMPLE/i.test(c.name || ''); }
+  function endOf(c) { return c.start && +c.duration ? addMonths(c.start, +c.duration) : (c.end || ''); }
+  function pkg(c, today) { // same rules as "Package Status" in the sheet
+    var e = endOf(c); if (!e) return '';
+    var d = diffDays(e, today);
+    return d < 0 ? 'Expired' : d <= 30 ? 'Renewal Due' : 'Active';
+  }
+  function live(c) { return c.status !== 'Churned' && !isExample(c); }
+  function norm(s) { return String(s === null || s === undefined ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase(); }
+
+  /* ---------- KPI settings ---------- */
+  var KPIS = {
+    renewal: 'نسبة التجديد', ontime: 'التسليم في الميعاد', quality: 'القبول من أول مرة', health: 'صحة الحسابات',
+    follow: 'متابعة العملاء', handover: 'سرعة التسليم للتيك', review: 'تقييم المدير'
+  };
+  var DEFAULTS = { 'graceDays': 7, 'followDays': 7, 'handoverDays': 3, 'minCoverage': 50, 'requireCollected': 1,
+    'target.renewal': 65, 'target.ontime': 90, 'target.quality': 80, 'target.health': 80, 'target.follow': 90, 'target.handover': 90, 'target.review': 80 };
+  var W = { // renewal, ontime, quality, health, follow, handover, review
+    amtl: [45, 10, 0, 10, 15, 10, 10], am: [40, 10, 0, 10, 15, 10, 15],
+    mtl: [40, 20, 15, 15, 0, 0, 10], stl: [40, 20, 15, 15, 0, 0, 10], setl: [40, 20, 15, 15, 0, 0, 10],
+    mb: [30, 25, 20, 10, 0, 0, 15], sm: [30, 25, 20, 10, 0, 0, 15], seo: [30, 25, 20, 10, 0, 0, 15],
+    gtl: [10, 40, 30, 0, 0, 0, 20], gd: [10, 40, 30, 0, 0, 0, 20]
+  };
+  var KEYS = Object.keys(KPIS);
+  DEPTS.forEach(function (d) { KEYS.forEach(function (k, i) { DEFAULTS['w.' + d + '.' + k] = W[d][i]; }); });
+  function settings(rows) {
+    var s = {}, k; for (k in DEFAULTS) s[k] = DEFAULTS[k];
+    (rows || []).forEach(function (r) { if (r.key in DEFAULTS && r.value !== '' && !isNaN(+r.value)) s[r.key] = +r.value; });
+    return s;
+  }
+  // Bands follow the 2027 guide: under 60 = PDP, under 70 = blocks promotion.
+  function grade(score) {
+    if (score === null) return { key: 'none', label: 'بيانات غير كافية' };
+    return score >= 85 ? { key: 'top', label: 'ممتاز' } : score >= 70 ? { key: 'good', label: 'جيد' } :
+      score >= 60 ? { key: 'mid', label: 'مقبول' } : { key: 'low', label: 'محتاج PDP' };
+  }
+
+  /* ---------- renewals ----------
+   * One result per package cycle: renewed / lost / overdue (nobody decided) count in the rate;
+   * uncollected / waiting do not, until they are settled. */
+  function renewalItems(db, s, from, to, today) {
+    var out = [];
+    db.renewals.forEach(function (r) {
+      var lost = r.type === 'Lost', dec = (r.decided || '').slice(0, 10);
+      var when = lost && dec && (!r.cycleEnd || dec < r.cycleEnd) ? dec : r.cycleEnd;
+      if (!when || when < from || when > to) return;
+      out.push({ who: r, clientId: r.clientId, brand: r.brand, date: when, type: r.type,
+        result: lost ? 'lost' : (s.requireCollected && r.collected !== 'Yes' ? 'uncollected' : 'renewed') });
+    });
+    db.clients.forEach(function (c) {
+      if (isExample(c)) return;
+      var e = endOf(c); if (!e || e < from || e > to) return;
+      if (db.renewals.some(function (r) { return r.clientId === c.id && r.cycleEnd === e; })) return;
+      var late = diffDays(today, e);
+      var res = c.status === 'Churned' ? 'lost' : c.status === 'On Hold' ? 'waiting' : late > s.graceDays ? 'overdue' : 'waiting';
+      out.push({ who: c, clientId: c.id, brand: c.brand || c.name, date: e, type: '', result: res });
+    });
+    return out;
+  }
+  function tally(items) {
+    var t = { renewed: 0, lost: 0, overdue: 0, uncollected: 0, waiting: 0 };
+    items.forEach(function (i) { t[i.result]++; });
+    t.base = t.renewed + t.lost + t.overdue;
+    t.rate = t.base ? t.renewed / t.base * 100 : null;
+    return t;
+  }
+
+  function people(db) {
+    var out = {};
+    DEPTS.forEach(function (d) {
+      var seen = {}, list = [];
+      function add(n) { n = String(n || '').trim(); if (n && !seen[n]) { seen[n] = 1; list.push(n); } }
+      ((db.people || {})[d] || []).forEach(add);
+      db.clients.forEach(function (c) { if (!isExample(c)) add(c[d]); });
+      out[d] = list;
+    });
+    return out;
+  }
+
+  // Meeting the target is worth 80; the last 20 are earned above it, so results past the target still differ.
+  function points(v, target) {
+    if (target >= 100) return v; // nothing to earn above a 100% target
+    if (v <= target) return v / target * 80;
+    return 80 + Math.min(1, (v - target) / (100 - target)) * 20;
+  }
+
+  function kpi(db, set, from, to, today) {
+    var s = settings(set), all = renewalItems(db, s, from, to, today), company = tally(all), ppl = people(db), rows = [];
+    function part(ok, n, extra) { var r = { value: n ? ok / n * 100 : null, ok: ok, n: n }; for (var k in extra || {}) r[k] = extra[k]; return r; }
+    DEPTS.forEach(function (d) {
+      var g = groupOf(d), lead = isLead(d);
+      ppl[d].forEach(function (p) {
+        var mine = db.clients.filter(function (c) { return live(c) && c[d] === p; });
+        var active = mine.filter(function (c) { return c.status === 'Active' || c.status === 'Onboarding'; });
+        var t = tally(all.filter(function (i) { return i.who[d] === p; }));
+        var reqs = db.requests.filter(function (r) { return r.status !== 'Cancelled' && r.group === g && (lead ? r.leader === p : r.assignee === p); });
+        var due = reqs.filter(function (r) { return r.due >= from && r.due <= to && (r.delivered || r.due < today); });
+        var acc = reqs.filter(function (r) { var x = (r.delivered || '').slice(0, 10); return x >= from && x <= to && r.status === 'Accepted'; });
+        var hl = active.filter(function (c) { return c.health; });
+        var hand = mine.filter(function (c) { return c.start >= from && c.start <= to && (c.handover || diffDays(today, c.start) > s.handoverDays); });
+        var rv = db.reviews.filter(function (r) { return r.dept === d && r.person === p && r.month >= from.slice(0, 7) && r.month <= to.slice(0, 7); });
+        var parts = {
+          renewal: part(t.renewed, t.base, { detail: t }),
+          ontime: part(due.filter(function (r) { return r.delivered && r.delivered.slice(0, 10) <= r.due; }).length, due.length),
+          quality: part(acc.filter(function (r) { return !+r.revisions; }).length, acc.length),
+          health: part(hl.reduce(function (a, c) { return a + (c.health === 'Good' ? 1 : c.health === 'At Risk' ? 0.5 : 0); }, 0), hl.length),
+          follow: part(active.filter(function (c) { return c.updated && diffDays(today, c.updated) <= s.followDays; }).length, active.length),
+          handover: part(hand.filter(function (c) { return c.handover && diffDays(c.handover, c.start) <= s.handoverDays; }).length, hand.length),
+          review: { value: rv.length ? rv.reduce(function (a, r) { return a + (+r.score || 0); }, 0) / rv.length : null, n: rv.length }
+        };
+        var sum = 0, got = 0, total = 0;
+        KEYS.forEach(function (k) {
+          var w = s['w.' + d + '.' + k], x = parts[k]; x.weight = w; x.target = s['target.' + k];
+          total += w; if (!w || x.value === null) return;
+          x.achieved = points(x.value, x.target);
+          got += w; sum += w * x.achieved;
+        });
+        var coverage = total ? got / total * 100 : 0, score = got && coverage >= s.minCoverage ? sum / got : null;
+        rows.push({ dept: d, person: p, clients: active.length, score: score, coverage: coverage, grade: grade(score), parts: parts,
+          share: company.renewed ? t.renewed / company.renewed * 100 : null });
+      });
+    });
+    return { from: from, to: to, company: company, rows: rows };
+  }
+
+  return { F: F, FIELD: FIELD, GROUPS: GROUPS, DEPTS: DEPTS, KPIS: KPIS, KEYS: KEYS, DEFAULTS: DEFAULTS, groupOf: groupOf, isLead: isLead,
+    addDays: addDays, addMonths: addMonths, diffDays: diffDays, parseDate: parseDate, isExample: isExample, endOf: endOf, pkg: pkg, live: live, norm: norm,
+    settings: settings, grade: grade, points: points, renewalItems: renewalItems, tally: tally, people: people, kpi: kpi };
+})();
+if (typeof module !== 'undefined') module.exports = Core;

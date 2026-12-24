@@ -1,0 +1,31 @@
+/* Made-up data for demo mode. No real client or staff names. */
+function demoSeed() {
+  var now = new Date(), today = new Date(now - now.getTimezoneOffset() * 6e4).toISOString().slice(0, 10), D = Core.addDays, M = Core.addMonths;
+  var P = { amtl: ['ليدر أكونت (تجربة)'], am: ['أكونت 1', 'أكونت 2', 'أكونت 3'], mtl: ['ليدر ميديا (تجربة)'], mb: ['ميديا 1', 'ميديا 2', 'ميديا 3'], stl: ['ليدر سوشيال (تجربة)'], sm: ['سوشيال 1', 'سوشيال 2'], setl: ['ليدر SEO (تجربة)'], seo: ['SEO 1', 'SEO 2'], gtl: ['ليدر جرافيك (تجربة)'], gd: ['جرافيك 1', 'جرافيك 2'] };
+  var brands = 'نجمة,واحة,سحاب,مرجان,ريحان,قمرة,زهرة,لؤلؤة,بستان,ميناء,شروق,نسيم,صدف,رمال,غيمة,مدار,وتر,ندى,ركن,فنار'.split(',');
+  var db = { today: today, people: P, clients: [], requests: [], renewals: [], reviews: [], activity: [], options: {
+    company: ['Massar', 'Rayhana', 'fayroz'], category: ['Drop Shipping', 'Private', 'Oman'], industry: ['Perfumes & Oud', 'Fashion', 'Beauty & Care', 'Electronics', 'Food & Beverage', 'Other'], platform: ['Salla', 'Zid', 'Shopify', 'WooCommerce', 'EasyOrders', 'Website', 'Other'],
+    scope: ['Full Service', 'Media Only', 'Social Only', 'SEO Only', 'Media + Social', 'Media + SEO', 'Social + SEO'], duration: ['1', '3', '6', '12'], status: ['Onboarding', 'Active', 'On Hold', 'Churned'], priority: ['High', 'Medium', 'Low'], health: ['Good', 'At Risk', 'Critical'] } };
+  var pick = function (a, i) { return a[i % a.length]; };
+  brands.forEach(function (b, i) {
+    var dur = pick([3, 6, 3, 1, 12], i), left = pick([12, 64, 25, 5, 190, -3, 44, 18, 80, -14], i), end = D(today, left), start = M(end, -dur);
+    var c = { id: 'MS-' + ('00' + (i + 1)).slice(-3), name: 'عميل تجريبي ' + (i + 1), brand: 'متجر ' + b, company: pick(db.options.company, i), category: pick(db.options.category, i), industry: pick(db.options.industry, i), platform: pick(db.options.platform, i), link: 'https://example.com',
+      scope: 'Full Service', duration: String(dur), start: start, handover: i % 7 === 3 ? '' : D(start, i % 5 === 4 ? 6 : 2), status: i === 9 ? 'On Hold' : i % 9 === 8 ? 'Onboarding' : 'Active', priority: pick(['High', 'Medium', 'Low'], i), health: pick(['Good', 'Good', 'At Risk', 'Good', 'Critical', 'Good'], i), contact: 'مسؤول المتجر', phone: '', updated: D(today, -pick([1, 3, 12, 5, 2, 9], i)), notes: '', drive: '' };
+    Core.DEPTS.forEach(function (d, k) { c[d] = pick(P[d], i + (k > 4 ? Math.floor(i / 3) : 0)); });
+    c.end = M(c.start, dur); db.clients.push(c);
+    for (var j = 0; j < 2; j++) if ((i + j) % 6 !== 5) {
+      var cyc = D(today, -(8 + i * 4 + j * 45)), type = (i * 3 + j) % 7 === 2 ? 'Lost' : (i + j) % 5 === 1 ? 'Extension' : 'Renewal';
+      var r = { id: 'RN-' + ('00' + (db.renewals.length + 1)).slice(-3), clientId: c.id, brand: c.brand, type: type, cycleEnd: cyc, decided: cyc + ' 11:00', duration: type === 'Lost' ? '' : String(dur), newStart: type === 'Lost' ? '' : cyc, newEnd: type === 'Lost' ? '' : M(cyc, dur), collected: type === 'Lost' ? '' : (i === 4 && !j ? 'No' : 'Yes'), reason: type === 'Lost' ? pick(['السعر', 'النتايج أقل من المتوقع', 'وقف النشاط'], i) : '', source: 'System', by: c.am };
+      Core.DEPTS.forEach(function (d) { r[d] = c[d]; }); db.renewals.push(r);
+    }
+    ['media', 'social', 'seo', 'graphic', 'account'].forEach(function (g, k) {
+      if ((i + k) % 2) return;
+      var G = Core.GROUPS[g], n = db.requests.length, due = D(today, pick([-20, -11, -2, 3, 1, -30, 6, -6], n)), past = due < today;
+      var st = past ? (n % 7 === 2 ? 'In Progress' : 'Accepted') : pick(['New', 'In Progress', 'Delivered', 'Revision'], n), done = st === 'Accepted' || st === 'Delivered' || st === 'Revision';
+      var del = done ? (past ? D(due, n % 5 === 1 ? 2 : -1) : today) + ' 13:00' : '';
+      db.requests.push({ id: 'RQ-' + ('00' + (n + 1)).slice(-3), clientId: c.id, brand: c.brand, group: g, fromGroup: g === 'account' ? 'media' : 'account', type: '', title: pick({ media: ['إطلاق حملة جديدة', 'تقرير أداء شهري'], social: ['خطة محتوى الشهر', 'تعديل كابشن'], seo: ['تحسين صفحات المنتجات', 'تقرير الكلمات المفتاحية'], graphic: ['بانر عرض', 'تصميم كاروسيل'], account: ['محتاجين صور المنتجات', 'موافقة العميل على الميزانية'] }[g], n), details: '', priority: pick(['High', 'Medium', 'Low'], n), assignee: c[G.member], leader: c[G.lead], by: 'demo', byName: g === 'account' ? c.mb : c.am, created: D(due, -5) + ' 10:00', due: due, status: st, delivered: del, accepted: st === 'Accepted' ? del : '', revisions: st === 'Revision' || n % 6 === 4 ? 1 : 0, link: '' });
+    });
+  });
+  Core.DEPTS.forEach(function (d) { P[d].forEach(function (p, i) { [0, 1, 2].forEach(function (b) { var m = M(today.slice(0, 7) + '-01', -b).slice(0, 7); db.reviews.push({ id: d + '|' + p + '|' + m, dept: d, person: p, month: m, score: 68 + (i * 11 + b * 5 + d.length * 3) % 28, note: '', by: 'تجربة', at: today }); }); }); });
+  return db;
+}
