@@ -1,7 +1,7 @@
 /* In-memory store with the same interface as the Google Sheet store. Used by demo mode and the tests. */
 function MemStore(seed) {
   var db = JSON.parse(JSON.stringify(seed)), users = {}, sess = {}, tries = {}, n = 0;
-  ['clients', 'requests', 'renewals', 'reviews', 'settings', 'activity', 'snapshot', 'history'].forEach(function (t) { db[t] = db[t] || []; });
+  ['clients', 'requests', 'renewals', 'reviews', 'settings', 'activity', 'snapshot', 'history', 'attendance', 'inhouse'].forEach(function (t) { db[t] = db[t] || []; });
   function find(t, id) { return db[t].filter(function (r) { return r.id === id; })[0]; }
   return {
     db: db,
@@ -9,7 +9,7 @@ function MemStore(seed) {
     insert: function (t, o) { var c = {}; for (var k in o) c[k] = o[k]; db[t].push(c); },
     update: function (t, id, p) { var r = find(t, id); for (var k in p) r[k] = p[k]; if (t === 'clients') r.end = Core.endOf(r); },
     remove: function (t, id) { db[t] = db[t].filter(function (r) { return r.id !== id; }); },
-    setClientId: function (c, id) { c.id = id; },
+    setClientId: function (c, id) { c.id = id; }, setRowId: function (t, r, id) { r.id = id; },
     nextId: function (t, pre) { var m = 0; db[t].forEach(function (r) { var x = String(r.id || ''); if (x.indexOf(pre) === 0) m = Math.max(m, parseInt(x.slice(pre.length), 10) || 0); }); return pre + ('00' + (m + 1)).slice(-Math.max(3, String(m + 1).length)); },
     options: function () { return db.options; }, people: function () { return db.people; },
     addPerson: function (d, name) { (db.people[d] = db.people[d] || []).push(name); },

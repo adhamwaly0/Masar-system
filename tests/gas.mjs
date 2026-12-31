@@ -9,7 +9,7 @@ export function world() {
     put(r, c, v) { while (this.rows.length < r) this.rows.push([]); if (typeof v === 'string' && v[0] === "'") v = v.slice(1); if (r > this.h || c > this.w) throw new Error('out of grid'); this.rows[r - 1][c - 1] = v; }
     getLastRow() { let l = 0; this.rows.forEach((r, i) => { if ([...r].some(x => x !== '' && x !== undefined)) l = i + 1; }); for (const k in this.f) l = Math.max(l, +k.split(',')[0]); return l; }
     getLastColumn() { return Math.max(...this.rows.map(r => r.length)); }
-    getMaxRows() { return this.h; } getMaxColumns() { return this.w; } insertColumnAfter() { this.w++; } insertRowsAfter(_, n) { this.h += n; } hideSheet() {} setFrozenRows() {}
+    getMaxRows() { return this.h; } getMaxColumns() { return this.w; } insertColumnAfter() { this.w++; } insertRowsAfter(_, n) { this.h += n; } hideSheet() {} setFrozenRows() {} setRightToLeft() {} setColumnWidth() {} setName(n) { this.n = n; }
     deleteRow(r) { this.rows.splice(r - 1, 1); }
     getDataRange() { return this.getRange(1, 1, this.getLastRow(), this.getLastColumn()); }
     getRange(r, c, nr = 1, nc = 1) {
@@ -21,7 +21,7 @@ export function world() {
       return uns(g);
     }
   }
-  const D = s => new Date(s + 'T00:00:00-08:00'); // the sheet's own time zone is Los Angeles
+  const D = (s, tz) => new Date(s + (tz === 'Africa/Cairo' ? 'T00:00:00+02:00' : 'T00:00:00-08:00')); // the sheet's own time zone is Los Angeles
   const heads = ['Client ID', 'Client Name', 'Brand / Store Name', 'Company', 'Client Category', 'Industry', 'Platform', 'Store / Website Link', 'AM Team Leader', 'Account Manager', 'Media Team Leader', 'Media Buyer', 'Social Team Leader', 'Social Media', 'SEO Team Leader', 'SEO', 'Service Scope', 'Package Duration (Months)', 'Start Date', 'Handover Date', 'End Date', 'Days Remaining', 'Package Status', 'Client Status', 'Priority', 'Account Health', 'Client Contact Person', 'Contact Number / Group', 'Last Update', 'Notes', 'Drive Link'];
   const row = o => heads.map(h => o[h] ?? '');
   const cl = new Sheet('Clients Master', [['Clients Master — Technical'], heads.slice(), row({ 'Client ID': 'MS-001', 'Client Name': '(EXAMPLE – delete) A', 'Brand / Store Name': 'Ex', 'Start Date': D('2026-12-01'), 'Package Duration (Months)': 3 }), row({ 'Brand / Store Name': 'BrandB', 'Company': 'fayroz', 'Client Status': 'Active', 'Account Manager': 'AM1', 'Start Date': D('2026-10-01'), 'Package Duration (Months)': 3 })], 31);
@@ -32,25 +32,27 @@ export function world() {
   const lists = new Sheet('Lists', [lh, ['Massar', 'Private', 'ATL', 'AM1', 'MTL', 'MB1', 'STL', 'SM1', 'SETL', 'SEO1'], ['', '', '', 'AM2']], 26);
   const sheets = [cl, lists], props = {}, cache = {}; const clock = { now: new Date('2026-12-24T10:00:00Z') };
   const ss = { getId: () => 'X', getSheetByName: n => sheets.find(s => s.n === n) || null, getNumSheets: () => sheets.length, insertSheet: n => { const s = new Sheet(n, [], 26); sheets.push(s); return s; }, getSpreadsheetTimeZone: () => 'America/Los_Angeles', getUrl: () => 'https://docs.google.com/x' };
+  const attSheets = [new Sheet('Sheet1', [], 26)], triggers = [];
+  const att = { ...ss, getId: () => 'ATT', getSheets: () => attSheets, getSheetByName: n => attSheets.find(s => s.n === n) || null, insertSheet: n => { const s = new Sheet(n, [], 26); attSheets.push(s); return s; }, setSpreadsheetTimeZone() {}, getUrl: () => 'https://docs.google.com/att' };
   const bytes = b => [...b];
   class FakeDate extends Date { constructor(...a) { if (a.length) super(...a); else super(clock.now); } }
   const ctx = vm.createContext({ console, Date: FakeDate,
-    SpreadsheetApp: { getActiveSpreadsheet: () => uns(ss), openById: () => uns(ss), flush() {}, DataValidationCriteria: { VALUE_IN_LIST: 'LIST' }, newDataValidation: () => { const b = { requireValueInRange: () => b, setAllowInvalid: () => b, build: () => ({}) }; return b; } },
+    SpreadsheetApp: { getActiveSpreadsheet: () => uns(ss), openById: id => uns(id === 'ATT' ? att : ss), create: () => uns(att), flush() {}, DataValidationCriteria: { VALUE_IN_LIST: 'LIST' }, newDataValidation: () => { const b = { requireDate: () => b, requireValueInList: () => b, requireValueInRange: () => b, setAllowInvalid: () => b, build: () => ({}) }; return b; } },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] ?? null, setProperty: (k, v) => { props[k] = v; }, deleteProperty: k => { delete props[k]; }, getProperties: () => ({ ...props }) }) },
     CacheService: { getScriptCache: () => ({ get: k => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; } }) },
-    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) }, Logger: { log: m => logs.push(m) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) }, ScriptApp: { getProjectTriggers: () => triggers.slice(), deleteTrigger: t => triggers.splice(triggers.indexOf(t), 1), newTrigger: f => ({ forSpreadsheet: id => ({ onChange: () => ({ create: () => triggers.push({ id, getHandlerFunction: () => f }) }) }) }) }, Logger: { log: m => logs.push(m) },
     ContentService: { MimeType: { JSON: 1 }, createTextOutput: t => ({ setMimeType: () => t }) },
     Utilities: { Charset: { UTF_8: 1 }, getUuid: () => crypto.randomUUID(), base64Encode: b => Buffer.from(b).toString('base64'), computeHmacSha256Signature: (v, k) => bytes(crypto.createHmac('sha256', k).update(v).digest()),
       formatDate: (d, tz, f) => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map(x => [x.type, x.value])); return `${p.year}-${p.month}-${p.day}` + (f.includes('HH') ? ` ${p.hour}:${p.minute}` : ''); },
-      parseDate: s => D(s) } });
+      parseDate: (s, tz) => D(s, tz) } });
   // Date values must be recognised by the script's "instanceof Date"
   cl.rows.forEach(r => r.forEach((v, i) => { if (v instanceof Date) r[i] = vm.runInContext(`new Date(${+v})`, ctx); }));
   vm.runInContext(fs.readFileSync(new URL('../server/Code.gs', import.meta.url), 'utf8'), ctx);
-  const ud = ctx.Utilities.parseDate; ctx.Utilities.parseDate = s => vm.runInContext(`new Date(${+ud(s)})`, ctx);
-  return { ctx, cl, lists, sheets, props, cache, logs, clock, post: raw => JSON.parse(ctx.doPost({ postData: { contents: typeof raw === 'string' ? raw : JSON.stringify(raw) } })), tab: n => sheets.find(s => s.n === n) };
+  const ud = ctx.Utilities.parseDate; ctx.Utilities.parseDate = (s, tz) => vm.runInContext(`new Date(${+ud(s, tz)})`, ctx);
+  return { attSheets, triggers, ctx, cl, lists, sheets, props, cache, logs, clock, post: raw => JSON.parse(ctx.doPost({ postData: { contents: typeof raw === 'string' ? raw : JSON.stringify(raw) } })), tab: n => sheets.find(s => s.n === n) };
 }
 if (process.argv[1].endsWith('gas.mjs')) {
-  const w = world(); w.ctx.setup(); const pw = w.logs[0].match(/المؤقت: (\S+)/)[1]; w.ctx.setup(); assert.match(w.logs[1], /لم يتغير/);
+  const w = world(); w.ctx.setup(); const pw = w.logs[1].match(/المؤقت: (\S+)/)[1]; w.ctx.setup(); assert.match(w.logs[3], /لم يتغير/); assert.equal(w.triggers.length, 2); assert.equal(w.attSheets.length, 2);
   assert.equal(w.cl.at(2, 32), 'Graphic Team Leader'); assert.equal(w.cl.at(2, 33), 'Graphic Designer'); assert.equal(w.lists.at(1, 12), 'Graphic Designer');
   assert(!JSON.stringify(w.props).includes(pw), 'password is stored hashed');
   assert.equal(w.post('{}').code, 'auth'); assert.equal(w.post('not json').ok, false);
@@ -73,6 +75,16 @@ if (process.argv[1].endsWith('gas.mjs')) {
   call('userSave', { isNew: true, username: 'am1', role: 'member', dept: 'am', person: 'AM1', password: 'temporary-1' });
   let t2 = w.post({ action: 'login', username: 'am1', password: 'temporary-1' }).token; t2 = w.post({ action: 'password', token: t2, old: 'temporary-1', next: 'temporary-2' }).token;
   assert.deepEqual(w.post({ action: 'data', token: t2 }).clients.map(c => c.id), ['MS-002']); assert.equal(w.post({ action: 'data', token: t2 }).sheetUrl, ''); assert.match(w.post({ action: 'users', token: t2 }).error, /مش مسموح/);
+  // attendance: the system writes real dates, the sheet is read back, and hand edits show up through the change mark
+  call('attSave', { person: 'MB1', group: 'media', type: 'Remote', from: '2026-12-24', to: '2026-12-27' }); const at = w.attSheets[0]; assert.equal(at.n, 'السجل'); assert.equal(at.at(2, 1), 'AT-001'); assert.equal(+at.at(2, 2), +new Date('2026-12-24T00:00:00+02:00')); assert.equal(at.at(2, 6), 'ريموت');
+  assert(w.attSheets[1].rows.some(r => r[0] === 'MB1' && r[1] === 'الميديا'), 'names for the dropdown'); assert(w.attSheets[1].rows.some(r => r[0] === 'New Person'), 'a new name reaches the dropdown');
+  const rev = w.post({ action: 'pulse', token }).rev; assert.equal(call('data').rev, rev); assert.equal(w.post({ action: 'pulse', token: 'x' }).code, 'auth');
+  at.put(3, 2, vm.runInContext(`new Date(${+new Date('2026-12-23T00:00:00+02:00')})`, w.ctx)); at.put(3, 4, 'AM1'); at.put(3, 6, 'إذن'); at.put(3, 7, '10:00'); at.put(3, 8, '11:30'); w.cache.synced = '1'; w.ctx.onSheetChange();
+  assert.notEqual(w.post({ action: 'pulse', token }).rev, rev); let a = w.post({ action: 'data', token }).attendance; assert.equal(a[1].id, 'AT-002'); assert.equal(at.at(3, 1), 'AT-002'); assert.equal(a[1].from, '2026-12-23'); assert.equal(a[1].t2, '11:30'); assert.equal(a[1].group, 'account');
+  assert.deepEqual(w.post({ action: 'data', token: t2 }).attendance.map(r => r.id), ['AT-002']); assert.equal(w.post({ action: 'data', token: t2 }).attUrl, '');
+  call('attSave', { id: 'AT-002', person: 'AM1', group: 'account', type: 'Absence', from: '2026-12-23' }); assert.equal(at.at(3, 6), 'غياب'); call('attDelete', { id: 'AT-001' }); assert.equal(call('data').attendance.length, 1);
+  call('ihSave', { company: 'Massar', group: 'seo', title: 'موقع الشركة', due: '2026-12-30', assignee: 'SEO1' }); call('ihMove', { id: 'IH-001', to: 'Done' }); assert.equal(call('data').inhouse[0].status, 'Done');
+  delete w.props.ATT_SHEET_ID; d = call('data'); assert.equal(d.ready, false); assert.equal(d.attendance.length, 0); assert.match(w.post({ action: 'attSave', token, type: 'Remote' }).error, /setup/); w.props.ATT_SHEET_ID = 'ATT'; // new code before setup is run again
   call('userDelete', { username: 'am1' }); assert.equal(w.post({ action: 'data', token: t2 }).code, 'auth');
   console.log('server: all checks passed');
 }

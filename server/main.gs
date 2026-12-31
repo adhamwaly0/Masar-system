@@ -7,7 +7,10 @@ var TABS = {
   history: ['KPI History', ['id', 'dept', 'person', 'from', 'to', 'score', 'coverage', 'renewal', 'renewed', 'base', 'at', 'by']],
   settings: ['KPI Settings', ['id', 'key', 'value']],
   activity: ['Activity', ['at', 'by', 'entity', 'ref', 'action', 'note']],
-  snapshot: ['_Snapshot', ['id', 'start', 'duration', 'end', 'status']]
+  snapshot: ['_Snapshot', ['id', 'start', 'duration', 'end', 'status']],
+  inhouse: ['In-House', ['id', 'company', 'group', 'title', 'details', 'assignee', 'priority', 'due', 'status', 'done', 'link', 'by', 'created']],
+  // lives in its own file, so team leaders can be given the file without seeing the clients
+  attendance: ['السجل', ['id', 'from', 'to', 'person', 'group', 'type', 't1', 't2', 'reason', 'by', 'at'], ['الكود', 'التاريخ', 'لحد يوم (اختياري)', 'الموظف', 'القسم', 'النوع', 'من ساعة', 'لحد ساعة', 'السبب', 'سجّلها', 'آخر تعديل من السيستم']]
 };
 
 /* Run once from the editor. Adds the system's tabs and creates the admin login (printed in the Execution log). */
@@ -16,6 +19,7 @@ function setup() {
   props.setProperty('SHEET_ID', ss.getId());
   if (!props.getProperty('PEPPER')) props.setProperty('PEPPER', Utilities.getUuid() + Utilities.getUuid());
   Object.keys(TABS).forEach(function (t) {
+    if (t === 'attendance') return;
     var def = TABS[t], sh = ss.getSheetByName(def[0]);
     if (!sh) {
       sh = ss.insertSheet(def[0], ss.getNumSheets());
@@ -26,8 +30,39 @@ function setup() {
     }
   });
   addGraphicColumns_(ss);
+  var att = attendanceBook_(props); watchSheets_([ss, att]);
+  SheetStore().refreshStaff();
+  Logger.log('شيت الأذونات والغياب والريموت: ' + att.getUrl());
   if (!props.getProperty('user:admin')) resetAdmin(); else Logger.log('الإعداد اتحدّث. يوزر admin موجود من قبل كده ولم يتغير.');
 }
+
+/* The sheet of permissions, absence and remote days. Created once; its link is kept in the script properties. */
+function attendanceBook_(props) {
+  var id = props.getProperty('ATT_SHEET_ID'); if (id) return SpreadsheetApp.openById(id);
+  var ss = SpreadsheetApp.create('مسار | الأذونات والغياب والريموت'), def = TABS.attendance, sh = ss.getSheets()[0];
+  ss.setSpreadsheetTimeZone(CFG.TZ);
+  var st = ss.insertSheet('الموظفين', 1); st.setRightToLeft(true);
+  sh.setName(def[0]); sh.setRightToLeft(true);
+  var n = sh.getMaxRows() - 1, V = function () { return SpreadsheetApp.newDataValidation(); }, G = Object.keys(Core.GROUPS).map(function (g) { return Core.GROUPS[g].label; }), T = Object.keys(Core.ATT).map(function (k) { return Core.ATT[k]; });
+  sh.getRange(1, 1, 1, def[2].length).setValues([def[2]]).setFontWeight('bold').setBackground('#131313').setFontColor('#ffffff');
+  sh.setFrozenRows(1);
+  sh.getRange(2, 1, n, def[1].length).setNumberFormat('@');
+  sh.getRange(2, 2, n, 2).setNumberFormat('dd/mm/yyyy').setDataValidation(V().requireDate().setAllowInvalid(false).build());
+  sh.getRange(2, 4, n, 1).setDataValidation(V().requireValueInRange(st.getRange(2, 1, 500, 1), true).setAllowInvalid(false).build());
+  sh.getRange(2, 5, n, 1).setDataValidation(V().requireValueInList(G, true).setAllowInvalid(false).build());
+  sh.getRange(2, 6, n, 1).setDataValidation(V().requireValueInList(T, true).setAllowInvalid(false).build());
+  [80, 110, 130, 170, 120, 90, 90, 90, 260, 130, 150].forEach(function (w, i) { sh.setColumnWidth(i + 1, w); });
+  props.setProperty('ATT_SHEET_ID', ss.getId());
+  return ss;
+}
+
+/* Any change typed in either sheet marks the data as new, and open pages pick it up within seconds. */
+function watchSheets_(books) {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'onSheetChange') ScriptApp.deleteTrigger(t); });
+  books.forEach(function (b) { ScriptApp.newTrigger('onSheetChange').forSpreadsheet(b.getId()).onChange().create(); });
+}
+function onSheetChange() { bump_(); }
+function bump_() { var c = CacheService.getScriptCache(); c.put('rev', String(new Date().getTime()) + Math.random().toString(36).slice(2, 6), 21600); c.remove('synced'); }
 
 /* Run from the editor if the admin password is lost. */
 function resetAdmin() {
@@ -62,10 +97,13 @@ function headerRow_(sh) {
 function SheetStore() {
   var props = PropertiesService.getScriptProperties(), cache = CacheService.getScriptCache();
   var ss = SpreadsheetApp.openById(props.getProperty('SHEET_ID')), tz = ss.getSpreadsheetTimeZone();
+  var attId = props.getProperty('ATT_SHEET_ID'), att = null;
   var mem = {}, cl = null, lists = null, opts = null;
 
-  function tab(t) { var sh = ss.getSheetByName(TABS[t][0]); if (!sh) throw new Error('شغّل setup الأول: ' + TABS[t][0]); return sh; }
-  function text(v) { return v instanceof Date ? Utilities.formatDate(v, tz, 'yyyy-MM-dd') : String(v === null || v === undefined ? '' : v).trim(); }
+  function attBook() { return att || (att = SpreadsheetApp.openById(attId)); }
+  function ready() { return !!attId && !!ss.getSheetByName(TABS.inhouse[0]); } // false until setup is run again after an update
+  function tab(t) { var sh = (t === 'attendance' ? attBook() : ss).getSheetByName(TABS[t][0]); if (!sh) throw new Error('شغّل setup الأول: ' + TABS[t][0]); return sh; }
+  function text(v, z) { return v instanceof Date ? Utilities.formatDate(v, z || tz, v.getFullYear() < 1901 ? 'HH:mm' : 'yyyy-MM-dd') : String(v === null || v === undefined ? '' : v).trim(); }
   function safe(v) { v = v === null || v === undefined ? '' : String(v); return /^[=+\-@]/.test(v) ? ' ' + v : v; } // own tabs are plain text
 
   function clientSheet() {
@@ -86,11 +124,15 @@ function SheetStore() {
     });
     return out;
   }
+  function rowOf(t, o) { // values of one row, as the tab expects them
+    return TABS[t][1].map(function (k) { return t === 'attendance' && (k === 'from' || k === 'to') ? (o[k] ? Utilities.parseDate(o[k], CFG.TZ, 'yyyy-MM-dd') : '') : safe(o[k]); });
+  }
   function loadTab(t) {
+    if ((t === 'attendance' || t === 'inhouse') && !ready()) return [];
     var sh = tab(t), keys = TABS[t][1], last = sh.getLastRow(), first = t === 'activity' ? Math.max(2, last - 1999) : 2;
     if (last < first) return [];
     return sh.getRange(first, 1, last - first + 1, keys.length).getValues().map(function (r, i) {
-      var o = { _row: first + i }; keys.forEach(function (k, j) { o[k] = text(r[j]); }); return o;
+      var o = { _row: first + i }; keys.forEach(function (k, j) { o[k] = text(r[j], t === 'attendance' ? CFG.TZ : ''); }); return o;
     }).filter(function (o) { return keys.some(function (k) { return o[k]; }); });
   }
   function list(t) { return mem[t] || (mem[t] = t === 'clients' ? loadClients() : loadTab(t)); }
@@ -128,6 +170,15 @@ function SheetStore() {
     return (lists = o);
   }
 
+  function syncStaff(rows) { // names offered by the dropdown in the attendance sheet
+    if (!attId) return;
+    var key = JSON.stringify(rows.map(function (r) { return [r.person, r.group]; })), sum = Utilities.base64Encode(Utilities.computeHmacSha256Signature(key, 'staff'));
+    if (props.getProperty('STAFF_SUM') === sum) return;
+    var sh = attBook().getSheetByName('الموظفين'); if (!sh) return;
+    var v = [['الموظف', 'القسم']].concat(rows.slice(0, 500).map(function (r) { return [safe(r.person), Core.GROUPS[r.group].label]; })); while (v.length < 501) v.push(['', '']);
+    sh.getRange(1, 1, 501, 2).setValues(v); props.setProperty('STAFF_SUM', sum);
+  }
+
   return {
     list: list,
     insert: function (t, o) {
@@ -136,17 +187,22 @@ function SheetStore() {
       else {
         var sh = tab(t), keys = TABS[t][1]; row._row = sh.getLastRow() + 1;
         if (row._row > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 200);
-        sh.getRange(row._row, 1, 1, keys.length).setNumberFormat('@').setValues([keys.map(function (x) { return safe(row[x]); })]);
+        var rg = sh.getRange(row._row, 1, 1, keys.length); if (t !== 'attendance') rg.setNumberFormat('@');
+        rg.setValues([rowOf(t, row)]);
       }
       list(t).push(row);
     },
     update: function (t, id, p) {
       var o = find(t, id), k; for (k in p) o[k] = p[k];
       if (t === 'clients') { o.end = Core.endOf(o); return writeClient(o._row, p); }
-      var keys = TABS[t][1]; tab(t).getRange(o._row, 1, 1, keys.length).setValues([keys.map(function (x) { return safe(o[x]); })]);
+      var keys = TABS[t][1]; tab(t).getRange(o._row, 1, 1, keys.length).setValues([rowOf(t, o)]);
     },
     remove: function (t, id) { tab(t).deleteRow(find(t, id)._row); delete mem[t]; },
     setClientId: function (c, id) { var s = clientSheet(); s.sh.getRange(c._row, s.col.id).setValue(id); },
+    setRowId: function (t, r, id) { tab(t).getRange(r._row, 1).setValue(id); r.id = id; },
+    ready: ready, attUrl: function () { return attId ? attBook().getUrl() : ''; },
+    rev: function () { return cache.get('rev') || ''; },
+    syncStaff: syncStaff, refreshStaff: function () { syncStaff(Core.staff(Core.people({ people: this.people(), clients: list('clients') }))); },
     nextId: function (t, pre) {
       var m = 0; list(t).forEach(function (r) { var x = String(r.id || ''); if (x.indexOf(pre) === 0) m = Math.max(m, parseInt(x.slice(pre.length), 10) || 0); });
       return pre + ('00' + (m + 1)).slice(-Math.max(3, String(m + 1).length));
@@ -196,7 +252,12 @@ function doGet() { return out_({ ok: true, service: 'massar-system' }); }
 function doPost(e) {
   var lock = null;
   try {
-    var p = JSON.parse((e && e.postData && e.postData.contents) || '{}'), st = SheetStore();
+    var p = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    if (p.action === 'pulse') { // asked every few seconds by open pages: reads the cache only
+      var pc = CacheService.getScriptCache(), alive = p.token && pc.get('sess:' + String(p.token).slice(0, 100));
+      return out_(alive ? { ok: true, rev: pc.get('rev') || '' } : { ok: false, code: 'auth', error: 'سجّل دخولك من جديد' });
+    }
+    var st = SheetStore();
     var reads = { kpi: 1, users: 1, logout: 1 };
     if (p.action === 'data' && st.synced()) st.skipSync = true; // renewals were checked seconds ago: plain read, no lock
     else if (!reads[p.action]) {
@@ -205,6 +266,7 @@ function doPost(e) {
     }
     var r = Api.handle(st, p) || {};
     SpreadsheetApp.flush();
+    if (['data', 'login', 'password', 'logout', 'kpi', 'users'].indexOf(p.action) < 0) bump_();
     if (p.action === 'data' && !st.skipSync) st.synced(true);
     r.ok = true; return out_(r);
   } catch (err) {

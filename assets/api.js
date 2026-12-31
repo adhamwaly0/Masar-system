@@ -11,10 +11,18 @@ var Api = (function () {
   function clip(v, n) { return String(v === null || v === undefined ? '' : v).trim().slice(0, n || 500); }
   function byId(list, id) { for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i]; return null; }
 
-  function sees(me, c) { return me.role === 'admin' || (!!me.person && c[me.dept] === me.person); }
+  var lvl = Core.lvl;
+  function own(me, c) { return !!me.person && c[me.dept] === me.person; }
+  // Access that the admin opened on top of the job: every company, or a list of companies.
+  function wide(me, c) { return me.scope === 'all' || (Array.isArray(me.scope) && !!c.company && me.scope.some(function (x) { return Core.norm(x) === Core.norm(c.company); })); }
+  function sees(me, c) { return me.role === 'admin' || own(me, c) || wide(me, c); }
+  function acts(me, c) { return me.role === 'admin' || (me.dept ? own(me, c) : wide(me, c)); } // extra companies are view-only for a job holder
+  function free(me) { return me.role === 'admin' || !me.dept; } // not tied to a job: the section levels alone decide
   function editable(me, c) {
     if (me.role === 'admin') return Core.F.map(function (f) { return f.key; }).filter(function (k) { return k !== 'id' && k !== 'end'; });
-    if (!sees(me, c)) return [];
+    if (!sees(me, c) || lvl(me, 'clients') < 2) return [];
+    if (!me.dept) return AMTL_FIELDS;
+    if (!own(me, c)) return [];
     if (me.dept === 'amtl') return AMTL_FIELDS;
     if (me.dept === 'am') return ACCOUNT_FIELDS;
     return Core.isLead(me.dept) ? [Core.GROUPS[Core.groupOf(me.dept)].member] : [];
@@ -23,14 +31,26 @@ var Api = (function () {
   // The side that does the work, and the side that asked for it.
   function doer(me, r, c) {
     if (me.role === 'admin') return true;
+    if (!me.dept) return false;
     if (Core.groupOf(me.dept) !== r.group) return false;
     return r.assignee === me.person || (Core.isLead(me.dept) && (r.leader === me.person || c[me.dept] === me.person));
   }
   function asker(me, r, c) {
     if (me.role === 'admin' || r.by === me.username) return true;
-    return Core.groupOf(me.dept) === r.fromGroup && Core.groupOf(me.dept) !== r.group && sees(me, c);
+    if (!me.dept) return wide(me, c);
+    return Core.groupOf(me.dept) === r.fromGroup && Core.groupOf(me.dept) !== r.group && own(me, c);
   }
   function seesReq(me, r, c) { return sees(me, c) || doer(me, r, c) || asker(me, r, c); }
+
+  /* In-house: the leader runs the department's tasks, the assignee moves their own. */
+  function ihOwner(me, r) { return me.role === 'admin' || (lvl(me, 'inhouse') > 1 && (me.dept ? Core.isLead(me.dept) && Core.groupOf(me.dept) === r.group : wide(me, r))); }
+  function ihDoer(me, r) { return ihOwner(me, r) || (lvl(me, 'inhouse') > 1 && !!me.person && r.assignee === me.person && Core.groupOf(me.dept) === r.group); }
+  function ihSees(me, r) { return me.role === 'admin' || wide(me, r) || (!!me.dept && Core.groupOf(me.dept) === r.group && (Core.isLead(me.dept) || r.assignee === me.person)); }
+
+  /* Attendance: a leader handles their department, a member only sees their own record. */
+  function attOwner(me, group) { return me.role === 'admin' || (lvl(me, 'attendance') > 1 && (!me.dept || (Core.isLead(me.dept) && Core.groupOf(me.dept) === group))); }
+  function attSees(me, r) { return free(me) || (Core.groupOf(me.dept) === r.group && (Core.isLead(me.dept) || r.person === me.person)); }
+  function roster(st) { return Core.staff(Core.people({ people: st.people(), clients: st.list('clients') })); }
 
   function log(st, me, entity, id, action, note) {
     st.insert('activity', { at: st.now(), by: me ? me.name : 'النظام', entity: entity, ref: id, action: action, note: clip(note, 1000) });
@@ -67,6 +87,13 @@ var Api = (function () {
         addRenewal(st, c, { type: 'Lost', cycleEnd: b.end || st.today(), duration: '', newStart: '', newEnd: '', collected: '', reason: '', source: 'Sheet', by: 'الشيت' });
       st.update('snapshot', c.id, b); changed++;
     });
+    var used = {}; // rows typed in the attendance sheet, or copied inside it, get their own ID
+    st.list('attendance').forEach(function (r) {
+      if (!r.person) return;
+      if (!r.id || used[r.id]) { var a = st.nextId('attendance', 'AT-'); st.setRowId('attendance', r, a); changed++; }
+      used[r.id] = 1;
+    });
+    if (st.syncStaff) st.syncStaff(roster(st));
     return changed;
   }
 
@@ -91,24 +118,33 @@ var Api = (function () {
     return out;
   }
 
-  function publicUser(u) { return { username: u.username, name: u.name, role: u.role, dept: u.dept || '', person: u.person || '', active: u.active !== false, mustChange: !!u.mustChange }; }
+  function publicUser(u) { return { username: u.username, name: u.name, role: u.role, dept: u.dept || '', person: u.person || '', perms: u.perms || null, scope: u.scope || 'own', active: u.active !== false, mustChange: !!u.mustChange }; }
   function strong(p) { need(String(p || '').length >= 5, 'الباسورد لازم يكون 5 حروف أو أرقام على الأقل'); need(String(p).length <= 200, 'الباسورد طويل زيادة'); }
   function setPw(st, u, p) { u.salt = st.uid(); u.hash = st.hash(p, u.salt); u.ver = (u.ver || 0) + 1; }
 
   var H = {
     data: function (st, me) {
+      var rev = st.rev ? st.rev() : '';
       if (!st.skipSync) sync(st);
       var today = st.today(), all = st.list('clients').filter(function (c) { return c.id && !Core.isExample(c); });
       var clients = all.filter(function (c) { return sees(me, c); });
       var ids = {}; clients.forEach(function (c) { ids[c.id] = 1; });
-      var reqs = st.list('requests').filter(function (r) { return seesReq(me, r, clientOf(r, all)); });
-      var refs = {}; reqs.forEach(function (r) { refs[r.id] = 1; });
+      var L = {}; Object.keys(Core.MODS).forEach(function (m) { L[m] = lvl(me, m); });
+      var lite = ['id', 'name', 'brand', 'company', 'status', 'health', 'start', 'duration'].concat(Core.DEPTS); // enough for requests and renewals
+      if (!L.clients) { ids = {}; if (L.requests < 2 && !L.renewals) clients = []; }
+      var reqs = !L.requests ? [] : st.list('requests').filter(function (r) { return seesReq(me, r, clientOf(r, all)); });
+      var team_ = roster(st), att = !L.attendance ? [] : st.list('attendance').map(function (r) { return Core.readAtt(r, team_); }).filter(function (r) { return attSees(me, r); });
+      var ih = !L.inhouse ? [] : st.list('inhouse').filter(function (r) { return ihSees(me, r); });
+      var refs = {}; reqs.concat(ih, att).forEach(function (r) { if (r.id) refs[r.id] = 1; });
       return {
-        me: publicUser(me), today: today, now: st.now(),
-        clients: clients.map(function (c) { var o = {}; Core.F.forEach(function (f) { o[f.key] = c[f.key] || ''; }); o.end = Core.endOf(c); o.pkg = Core.pkg(c, today); o.can = editable(me, c); return o; }),
-        requests: reqs.map(function (r) { var o = {}, c = clientOf(r, all); for (var k in r) if (k[0] !== '_') o[k] = r[k]; o.doer = doer(me, r, c); o.asker = asker(me, r, c); return o; }),
-        renewals: st.list('renewals').filter(function (r) { return me.role === 'admin' || r[me.dept] === me.person; }).map(function (r) { var o = {}; for (var k in r) if (k[0] !== '_') o[k] = r[k]; return o; }),
+        me: publicUser(me), rev: rev, today: today, now: st.now(),
+        clients: clients.map(function (c) { var o = {}; Core.F.forEach(function (f) { o[f.key] = L.clients || lite.indexOf(f.key) >= 0 ? c[f.key] || '' : ''; }); o.end = Core.endOf(c); o.pkg = Core.pkg(c, today); o.can = editable(me, c); o.act = acts(me, c); return o; }),
+        requests: reqs.map(function (r) { var o = {}, c = clientOf(r, all); for (var k in r) if (k[0] !== '_') o[k] = r[k]; o.doer = L.requests > 1 && doer(me, r, c); o.asker = L.requests > 1 && asker(me, r, c); return o; }),
+        renewals: !L.renewals ? [] : st.list('renewals').filter(function (r) { return sees(me, r) || wide(me, clientOf(r, all)); }).map(function (r) { var o = {}; for (var k in r) if (k[0] !== '_') o[k] = r[k]; return o; }),
         activity: st.list('activity').filter(function (a) { return me.role === 'admin' || ids[a.ref] || refs[a.ref]; }).slice(-400).map(function (a) { return { at: a.at, by: a.by, entity: a.entity, ref: a.ref, action: a.action, note: a.note }; }),
+        attendance: att.map(function (r) { r.can = !!r.id && attOwner(me, r.group); return r; }),
+        inhouse: ih.map(function (r) { var o = {}; for (var k in r) if (k[0] !== '_') o[k] = r[k]; o.owner = ihOwner(me, r); o.doer = ihDoer(me, r); return o; }),
+        ready: st.ready ? st.ready() : true, attUrl: L.attendance > 1 && (free(me) || Core.isLead(me.dept)) && st.attUrl ? st.attUrl() : '',
         options: st.options(), people: Core.people({ people: st.people(), clients: all }), settings: Core.settings(st.list('settings')),
         sheetUrl: me.role === 'admin' ? st.sheetUrl() : ''
       };
@@ -118,9 +154,14 @@ var Api = (function () {
       var from = Core.parseDate(p.from), to = Core.parseDate(p.to);
       need(from && to && from <= to && Core.diffDays(to, from) <= 740, 'الفترة غير صحيحة');
       var db = { clients: st.list('clients').filter(function (c) { return c.id; }), requests: st.list('requests'), renewals: st.list('renewals'), reviews: st.list('reviews'), people: st.people() };
+      if (!free(me)) { /* the job decides, below */ } else if (me.role !== 'admin') { // opened by the admin for some companies: count those only
+        db.clients = db.clients.filter(function (c) { return wide(me, c); });
+        var in_ = {}; db.clients.forEach(function (c) { in_[c.id] = 1; });
+        ['renewals', 'requests'].forEach(function (t) { db[t] = db[t].filter(function (r) { return in_[r.clientId]; }); });
+      }
       var res = Core.kpi(db, st.list('settings'), from, to, st.today());
-      var hist = st.list('history');
-      if (me.role !== 'admin') {
+      var hist = free(me) && me.role !== 'admin' && me.scope !== 'all' ? [] : st.list('history');
+      if (!free(me)) {
         var member = Core.isLead(me.dept) ? Core.GROUPS[Core.groupOf(me.dept)].member : '', mine = {};
         if (member) {
           db.clients.concat(db.renewals).forEach(function (c) { if (c[me.dept] === me.person && c[member]) mine[c[member]] = 1; });
@@ -131,7 +172,7 @@ var Api = (function () {
         res.company = { rate: null };
       }
       res.rows.forEach(function (r) {
-        r.canReview = me.role === 'admin' || r.dept !== me.dept;
+        r.canReview = me.role === 'admin' || (!!me.dept && lvl(me, 'kpi') > 1 && r.dept !== me.dept);
         r.history = hist.filter(function (h) { return h.dept === r.dept && h.person === r.person; }).map(function (h) { return { from: h.from, to: h.to, score: h.score, renewal: h.renewal }; });
       });
       return res;
@@ -150,10 +191,11 @@ var Api = (function () {
         sync(st);
         return { id: p.id };
       }
-      need(me.role === 'admin' || Core.groupOf(me.dept) === 'account');
+      need(free(me) || Core.groupOf(me.dept) === 'account');
       patch = cleanAll(st, p.patch || {}, Core.F.map(function (f) { return f.key; }).filter(function (k) { return k !== 'id' && k !== 'end'; }));
       need(patch.name || patch.brand, 'اسم العميل أو البراند مطلوب');
-      if (me.role !== 'admin') patch[me.dept] = me.person;
+      if (me.dept) patch[me.dept] = me.person;
+      need(sees(me, patch), 'اختار شركة من الشركات المسموحة ليك');
       if (!patch.status) patch.status = 'Onboarding';
       patch.updated = st.today(); patch.id = st.nextId('clients', 'MS-');
       st.insert('clients', patch); log(st, me, 'client', patch.id, 'إضافة عميل', patch.brand || patch.name); sync(st);
@@ -161,16 +203,16 @@ var Api = (function () {
     },
 
     followUp: function (st, me, p) {
-      var c = byId(st.list('clients'), p.id); need(c && sees(me, c), 'العميل مش موجود');
+      var c = byId(st.list('clients'), p.id); need(c && acts(me, c), 'العميل مش موجود');
       need(clip(p.note), 'اكتب ملخص المتابعة');
-      if (me.role === 'admin' || Core.groupOf(me.dept) === 'account') st.update('clients', c.id, { updated: st.today() });
+      if (free(me) || Core.groupOf(me.dept) === 'account') st.update('clients', c.id, { updated: st.today() });
       log(st, me, 'client', c.id, 'متابعة', p.note); return {};
     },
 
     renew: function (st, me, p) {
       sync(st);
-      var c = byId(st.list('clients'), p.id); need(c && sees(me, c), 'العميل مش موجود');
-      need(me.role === 'admin' || Core.groupOf(me.dept) === 'account', 'تسجيل التجديد من صلاحية الأكونت');
+      var c = byId(st.list('clients'), p.id); need(c && acts(me, c), 'العميل مش موجود');
+      need(free(me) || Core.groupOf(me.dept) === 'account', 'تسجيل التجديد من صلاحية الأكونت');
       var end = Core.endOf(c), row;
       need(end, 'سجّل بداية الباقة ومدتها الأول');
       need(c.status !== 'Churned', 'العميل متسجل إنه مشي');
@@ -185,7 +227,7 @@ var Api = (function () {
         need(start >= Core.addDays(end, -45), 'البداية الجديدة بدري عن نهاية الباقة بأكتر من 45 يوم');
         st.update('clients', c.id, { start: start, duration: dur, status: 'Active', updated: st.today() });
         row = addRenewal(st, c, { type: p.type, cycleEnd: end, duration: dur, newStart: start, newEnd: Core.addMonths(start, +dur),
-          collected: p.collected && (me.role === 'admin' || me.dept === 'amtl') ? 'Yes' : 'No', reason: clip(p.reason), source: 'System', by: me.name });
+          collected: p.collected && (free(me) || me.dept === 'amtl') ? 'Yes' : 'No', reason: clip(p.reason), source: 'System', by: me.name });
       }
       st.update('snapshot', c.id, snap(byId(st.list('clients'), c.id)));
       log(st, me, 'client', c.id, row.type === 'Lost' ? 'عدم تجديد' : row.type === 'Extension' ? 'تمديد' : 'تجديد', clip(p.reason));
@@ -195,7 +237,7 @@ var Api = (function () {
     renewalSet: function (st, me, p) {
       var r = byId(st.list('renewals'), p.id); need(r, 'السجل مش موجود');
       if (p.remove) { need(me.role === 'admin'); st.remove('renewals', r.id); log(st, me, 'client', r.clientId, 'حذف سجل تجديد', r.id); return {}; }
-      need(me.role === 'admin' || (me.dept === 'amtl' && r.amtl === me.person), 'تأكيد التحصيل من صلاحية التيم ليدر أو الإدارة');
+      need(me.role === 'admin' || (me.dept === 'amtl' && r.amtl === me.person) || (!me.dept && wide(me, clientOf({ clientId: r.clientId }, st.list('clients')))), 'تأكيد التحصيل من صلاحية التيم ليدر أو الإدارة');
       var patch = {};
       if (p.collected !== undefined && r.type !== 'Lost') patch.collected = p.collected ? 'Yes' : 'No';
       if (p.type && me.role === 'admin' && r.type !== 'Lost' && (p.type === 'Renewal' || p.type === 'Extension')) patch.type = p.type;
@@ -203,7 +245,7 @@ var Api = (function () {
     },
 
     requestSave: function (st, me, p) {
-      var c = byId(st.list('clients'), p.clientId); need(c && sees(me, c), 'العميل مش موجود');
+      var c = byId(st.list('clients'), p.clientId); need(c && acts(me, c), 'العميل مش موجود');
       var g = Core.GROUPS[p.group]; need(g, 'اختار القسم');
       need(me.role === 'admin' || Core.groupOf(me.dept) !== p.group, 'الطلب بيتبعت لقسم تاني');
       need(clip(p.title), 'اكتب عنوان الطلب');
@@ -211,7 +253,7 @@ var Api = (function () {
       var who = clip(p.assignee, 120) || c[g.member] || '';
       need(!who || st.people()[g.member].concat(c[g.member] || []).indexOf(who) >= 0, 'الشخص مش موجود في القسم');
       need(who || c[g.lead], 'العميل مش متوزع على حد في قسم ' + g.label);
-      var r = { id: st.nextId('requests', 'RQ-'), clientId: c.id, brand: c.brand || c.name, group: p.group, fromGroup: me.role === 'admin' ? 'account' : Core.groupOf(me.dept),
+      var r = { id: st.nextId('requests', 'RQ-'), clientId: c.id, brand: c.brand || c.name, group: p.group, fromGroup: !me.dept ? 'account' : Core.groupOf(me.dept),
         type: clip(p.type, 80), title: clip(p.title, 160), details: clip(p.details, 3000), priority: ['High', 'Medium', 'Low'].indexOf(p.priority) >= 0 ? p.priority : 'Medium',
         assignee: who, leader: c[g.lead] || '', by: me.username, byName: me.name, created: st.now(), due: due, status: 'New', delivered: '', accepted: '', revisions: 0, link: '' };
       st.insert('requests', r); log(st, me, 'request', r.id, 'طلب جديد', r.title); return { id: r.id };
@@ -238,6 +280,56 @@ var Api = (function () {
       } else { need(clip(p.note), 'اكتب التعليق'); act = 'تعليق'; }
       if (Object.keys(patch).length) st.update('requests', r.id, patch);
       log(st, me, 'request', r.id, act, p.note || p.assignee || ''); return {};
+    },
+
+    /* ---- permissions, absence, remote ---- */
+    attSave: function (st, me, p) {
+      need(!st.ready || st.ready(), 'شغّل setup في Apps Script الأول علشان شيت الأذونات يتعمل');
+      sync(st);
+      var all = roster(st), old = p.id ? byId(st.list('attendance'), p.id) : null; need(!p.id || old, 'السجل مش موجود، حدّث الصفحة');
+      need(Core.ATT[p.type], 'اختار النوع: إذن أو غياب أو ريموت');
+      var g = Core.GROUPS[p.group]; need(g, 'اختار القسم');
+      var raw = { person: clip(p.person, 120), group: g.label, type: Core.ATT[p.type], from: clip(p.from, 20), to: clip(p.to, 20), t1: p.type === 'Permit' ? clip(p.t1, 20) : '', t2: p.type === 'Permit' ? clip(p.t2, 20) : '', reason: clip(p.reason, 500) };
+      var r = Core.readAtt(raw, all); need(!r.issue, r.issue);
+      need(attOwner(me, r.group) && (!old || attOwner(me, Core.readAtt(old, all).group)), 'التسجيل للتيم ليدر على فريقه بس');
+      if (r.type === 'Permit') need(r.t1 && r.t2, 'اكتب ساعة بداية ونهاية الإذن');
+      else st.list('attendance').forEach(function (x) {
+        if (x === old) return; x = Core.readAtt(x, all);
+        need(x.issue || x.type === 'Permit' || x.person !== r.person || x.group !== r.group || x.to < r.from || x.from > r.to, r.person + ' متسجل له ' + Core.ATT[x.type] + ' في نفس الفترة');
+      });
+      var row = { person: r.person, group: g.label, type: Core.ATT[r.type], from: r.from, to: r.to === r.from ? '' : r.to, t1: r.t1, t2: r.t2, reason: r.reason, by: me.name, at: st.now() }, id = p.id;
+      if (old) st.update('attendance', id, row); else { row.id = id = st.nextId('attendance', 'AT-'); st.insert('attendance', row); }
+      log(st, me, 'attendance', id, old ? 'تعديل' : 'تسجيل', r.person + ' · ' + row.type + ' · ' + r.from + (row.to ? ' إلى ' + r.to : '')); return { id: id };
+    },
+    attDelete: function (st, me, p) {
+      sync(st);
+      var r = byId(st.list('attendance'), p.id); need(r, 'السجل مش موجود');
+      var x = Core.readAtt(r, roster(st)); need(attOwner(me, x.group), 'الحذف للتيم ليدر على فريقه بس');
+      st.remove('attendance', p.id); log(st, me, 'attendance', '', 'حذف', p.id + ' · ' + x.person + ' · ' + r.type + ' · ' + x.from); return {};
+    },
+
+    /* ---- in-house ---- */
+    ihSave: function (st, me, p) {
+      need(!st.ready || st.ready(), 'شغّل setup في Apps Script الأول علشان تبويب In-House يتعمل');
+      var old = p.id ? byId(st.list('inhouse'), p.id) : null; need(!p.id || (old && ihSees(me, old)), 'المهمة مش موجودة');
+      var g = Core.GROUPS[p.group]; need(g, 'اختار القسم');
+      var row = { company: clean(st, 'company', p.company, fail), group: p.group, title: clip(p.title, 160), details: clip(p.details, 3000), assignee: clip(p.assignee, 120), priority: ['High', 'Medium', 'Low'].indexOf(p.priority) >= 0 ? p.priority : 'Medium', due: Core.parseDate(p.due), link: p.link ? clean(st, 'link', p.link, fail) : '' };
+      need(row.company, 'اختار الشركة'); need(row.title, 'اكتب المهمة'); need(row.due, 'اختار ميعاد التسليم');
+      need(ihOwner(me, row) && (!old || ihOwner(me, old)), 'مهام الإن هاوس من صلاحية التيم ليدر على قسمه');
+      need(!row.assignee || (old && old.assignee === row.assignee) || roster(st).some(function (s) { return s.group === p.group && s.person === row.assignee; }), 'الشخص مش موجود في القسم');
+      if (old) { st.update('inhouse', old.id, row); log(st, me, 'inhouse', old.id, 'تعديل بيانات', ''); return { id: old.id }; }
+      row.id = st.nextId('inhouse', 'IH-'); row.status = 'New'; row.done = ''; row.by = me.name; row.created = st.now();
+      st.insert('inhouse', row); log(st, me, 'inhouse', row.id, 'مهمة جديدة', row.title); return { id: row.id };
+    },
+    ihMove: function (st, me, p) {
+      var r = byId(st.list('inhouse'), p.id); need(r && ihSees(me, r), 'المهمة مش موجودة');
+      if (p.remove) { need(me.role === 'admin'); st.remove('inhouse', r.id); log(st, me, 'inhouse', '', 'حذف', r.id + ' · ' + r.title); return {}; }
+      need(ihDoer(me, r)); var patch = {};
+      if (p.to) { need(Core.IH.indexOf(p.to) >= 0, 'حالة غير معروفة'); patch.status = p.to; patch.done = p.to === 'Done' ? st.now() : ''; }
+      if (p.link) patch.link = clean(st, 'link', p.link, fail);
+      need(p.to || p.link || clip(p.note), 'اكتب التعليق');
+      if (Object.keys(patch).length) st.update('inhouse', r.id, patch);
+      log(st, me, 'inhouse', r.id, p.to || (p.link ? 'إضافة لينك' : 'تعليق'), p.note); return {};
     },
 
     reviewSave: function (st, me, p) {
@@ -324,10 +416,21 @@ var Api = (function () {
       var name = clip(p.username, 40).toLowerCase(); need(/^[a-z0-9._-]{3,40}$/.test(name), 'اليوزر: حروف إنجليزي صغيرة وأرقام، 3 على الأقل');
       var u = st.user(name); need(!p.isNew || !u, 'اليوزر ده موجود'); need(p.isNew || u, 'اليوزر مش موجود');
       u = u || { username: name, ver: 0 };
-      need(p.role === 'admin' || (Core.DEPTS.indexOf(p.dept) >= 0 && clip(p.person)), 'اختار القسم والشخص');
+      need(['admin', 'member', 'custom'].indexOf(p.role) >= 0, 'اختار نوع الصلاحية');
+      need(p.role !== 'member' || (Core.DEPTS.indexOf(p.dept) >= 0 && clip(p.person)), 'اختار القسم والشخص');
       if (name === me.username) need(p.role === 'admin' && p.active !== false, 'مينفعش تشيل صلاحيتك بنفسك');
-      u.name = clip(p.name, 80) || clip(p.person, 80) || name; u.role = p.role === 'admin' ? 'admin' : 'member';
-      u.dept = u.role === 'admin' ? '' : p.dept; u.person = u.role === 'admin' ? '' : clip(p.person, 120); u.active = p.active !== false;
+      u.name = clip(p.name, 80) || (p.role === 'member' && clip(p.person, 80)) || name; u.role = p.role;
+      u.dept = p.role === 'member' ? p.dept : ''; u.person = p.role === 'member' ? clip(p.person, 120) : '';
+      if (p.role === 'admin') { u.perms = null; u.scope = 'own'; } else {
+        var perms = {}, given = p.perms || {}, cos = st.options().company || [];
+        Object.keys(Core.MODS).forEach(function (m) { var v = m in given ? +given[m] : p.role === 'member' ? 2 : 0; perms[m] = v === 1 || v === 2 ? v : 0; });
+        need(Object.keys(perms).some(function (m) { return perms[m]; }), 'اختار قسم واحد على الأقل يشوفه في السيستم');
+        u.scope = p.scope === 'all' ? 'all' : Array.isArray(p.scope) ? cos.filter(function (c) { return p.scope.indexOf(c) >= 0; }) : 'own';
+        need(p.scope === 'own' || p.scope === undefined || u.scope === 'all' || u.scope.length, 'اختار شركة واحدة على الأقل');
+        need(p.role === 'member' || u.scope !== 'own' || !['clients', 'requests', 'renewals', 'inhouse', 'kpi'].some(function (m) { return perms[m]; }), 'حدد يشوف كل الشركات ولا شركات معينة');
+        u.perms = perms;
+      }
+      u.active = p.active !== false;
       if (p.password) { strong(p.password); setPw(st, u, p.password); u.mustChange = name !== me.username; }
       need(u.hash, 'اكتب باسورد مؤقت');
       st.saveUser(u); log(st, me, 'user', '', 'حفظ يوزر', name); return {};
@@ -340,6 +443,10 @@ var Api = (function () {
     },
     logout: function (st, me, p) { st.session(p.token, null); return {}; }
   };
+
+  var GATE = { kpi: ['kpi', 1], reviewSave: ['kpi', 2], clientSave: ['clients', 2], followUp: ['clients', 2], renew: ['renewals', 2], renewalSet: ['renewals', 2],
+    requestSave: ['requests', 2], requestMove: ['requests', 2], attSave: ['attendance', 2], attDelete: ['attendance', 2], ihSave: ['inhouse', 2], ihMove: ['inhouse', 2] };
+  function run(st, me, p) { var g = GATE[p.action]; need(!g || lvl(me, g[0]) >= g[1]); return H[p.action](st, me, p); }
 
   function open(st, u) { var t = st.uid() + st.uid(); st.session(t, { u: u.username, v: u.ver }); return t; }
   function login(st, p) {
@@ -356,8 +463,8 @@ var Api = (function () {
     if (!u || u.active === false || u.ver !== s.v) { var e = new Error('سجّل دخولك من جديد'); e.user = true; e.code = 'auth'; throw e; }
     need(Object.prototype.hasOwnProperty.call(H, p.action), 'طلب غير معروف');
     if (u.mustChange && p.action !== 'password' && p.action !== 'logout') { var m = new Error('غيّر الباسورد المؤقت الأول'); m.user = true; m.code = 'password'; throw m; }
-    return H[p.action](st, u, p);
+    return run(st, u, p);
   }
-  return { handle: handle, run: function (st, me, p) { return H[p.action](st, me, p); }, setPw: setPw, sync: sync, FLOW: REQ_FLOW };
+  return { handle: handle, run: run, setPw: setPw, sync: sync, FLOW: REQ_FLOW };
 })();
 if (typeof module !== 'undefined') module.exports = Api;

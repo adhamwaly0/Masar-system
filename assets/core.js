@@ -90,7 +90,7 @@ var Core = (function () {
     renewal: 'نسبة التجديد', ontime: 'التسليم في الميعاد', quality: 'القبول من أول مرة', health: 'صحة الحسابات',
     follow: 'متابعة العملاء', handover: 'سرعة التسليم للتيك', review: 'تقييم المدير'
   };
-  var DEFAULTS = { 'graceDays': 7, 'followDays': 7, 'handoverDays': 3, 'minCoverage': 50, 'requireCollected': 1,
+  var DEFAULTS = { 'offFri': 1, 'offSat': 1, 'graceDays': 7, 'followDays': 7, 'handoverDays': 3, 'minCoverage': 50, 'requireCollected': 1,
     'target.renewal': 65, 'target.ontime': 90, 'target.quality': 80, 'target.health': 80, 'target.follow': 90, 'target.handover': 90, 'target.review': 80 };
   var W = { // renewal, ontime, quality, health, follow, handover, review
     amtl: [45, 10, 0, 10, 15, 10, 10], am: [40, 10, 0, 10, 15, 10, 15],
@@ -141,6 +141,61 @@ var Core = (function () {
     t.rate = t.base ? t.renewed / t.base * 100 : null;
     return t;
   }
+
+  /* ---------- sections of the system, and what a user may do in each: 0 hidden, 1 view, 2 edit ---------- */
+  var MODS = { clients: 'العملاء', requests: 'الطلبات', renewals: 'التجديدات', inhouse: 'الإن هاوس', attendance: 'الأذونات والغياب', kpi: 'KPI' };
+  function lvl(me, m) {
+    if (me.role === 'admin') return 2;
+    var p = me.perms || {};
+    return m in p ? +p[m] || 0 : me.dept ? 2 : 0; // a job holder keeps the job's own rules unless a section was limited
+  }
+
+  /* ---------- permissions, absence and remote days ----------
+   * The rows live in a Google Sheet that team leaders also fill by hand, so everything read from it is parsed, never trusted. */
+  var ATT = { Permit: 'إذن', Absence: 'غياب', Remote: 'ريموت' };
+  function digits(v) { return String(v === null || v === undefined ? '' : v).replace(/[٠-٩]/g, function (c) { return c.charCodeAt(0) - 1632; }); }
+  function parseTime(v) { // "10", "10:30", "2:15 م", "14.30" -> HH:mm
+    var m = digits(v).trim().toLowerCase().match(/^(\d{1,2})(?:[:.](\d{2}))?(?::\d{2})?\s*(am|pm|ص|م|صباحا|مساء)?$/); if (!m) return '';
+    var H = +m[1], M = +(m[2] || 0), z = m[3] || '';
+    if (/^(pm|م)/.test(z) && H < 12) H += 12; if (/^(am|ص)/.test(z) && H === 12) H = 0;
+    return H < 24 && M < 60 ? pad(H) + ':' + pad(M) : '';
+  }
+  function attType(v) { v = norm(v); return !v ? '' : /remote|ريموت|من البيت|عن بعد/.test(v) ? 'Remote' : /absen|غياب|غايب/.test(v) ? 'Absence' : /permi|[اأإ]ذن|استئذان/.test(v) ? 'Permit' : ''; }
+  function staff(ppl) { // one entry per person and department
+    var out = [], g;
+    for (g in GROUPS) { var seen = {}; [GROUPS[g].lead, GROUPS[g].member].forEach(function (d) { (ppl[d] || []).forEach(function (n) { if (seen[norm(n)]) return; seen[norm(n)] = 1; out.push({ person: n, group: g, lead: d === GROUPS[g].lead }); }); }); }
+    return out;
+  }
+  function readAtt(r, all) {
+    var o = { id: r.id || '', type: attType(r.type), from: parseDate(digits(r.from)), to: parseDate(digits(r.to)), t1: parseTime(r.t1), t2: parseTime(r.t2), reason: r.reason || '', by: r.by || '', person: String(r.person || '').trim(), group: '', issue: '' };
+    var hit = all.filter(function (s) { return norm(s.person) === norm(o.person); }), g = norm(r.group);
+    if (g) { for (var k in GROUPS) if (norm(GROUPS[k].label) === g || k === g) o.group = k; hit = hit.filter(function (s) { return s.group === o.group; }); }
+    if (hit.length === 1) { o.person = hit[0].person; o.group = hit[0].group; }
+    if (!o.to) o.to = o.from;
+    o.issue = !o.person ? 'اسم الموظف ناقص' : !hit.length ? 'الاسم مش موجود في القسم أو في قوايم الموظفين' : hit.length > 1 ? 'الاسم موجود في أكتر من قسم، حدد القسم' :
+      !o.type ? 'النوع ناقص أو مش مفهوم' : !o.from ? 'التاريخ ناقص أو غلط' : r.to && !parseDate(digits(r.to)) ? 'تاريخ النهاية غلط' : o.to < o.from ? 'تاريخ النهاية قبل البداية' : diffDays(o.to, o.from) > 92 ? 'المدة أكتر من 3 شهور' :
+      (r.t1 && !o.t1) || (r.t2 && !o.t2) ? 'الساعة مش مفهومة، اكتبها زي 14:30' : o.t1 && o.t2 && o.t2 <= o.t1 ? 'ساعة النهاية قبل البداية' : '';
+    return o;
+  }
+  function isOff(d, s) { var w = new Date(ms(d)).getUTCDay(); return (w === 5 && !!s.offFri) || (w === 6 && !!s.offSat); }
+  function attDays(r, from, to, s) { // working days of one record inside a period
+    var out = [], d = r.from > from ? r.from : from, end = r.to < to ? r.to : to;
+    for (; d <= end; d = addDays(d, 1)) if (!isOff(d, s)) out.push(d);
+    return out;
+  }
+  function attHours(r) { if (r.type !== 'Permit' || !r.t1 || !r.t2) return 0; function m(t) { return +t.slice(0, 2) * 60 + +t.slice(3); } return (m(r.t2) - m(r.t1)) / 60; }
+  function attSum(rows, from, to, s) {
+    var t = { permits: 0, hours: 0, absence: 0, remote: 0 };
+    rows.forEach(function (r) {
+      if (r.issue || r.to < from || r.from > to) return;
+      if (r.type === 'Permit') { var n = attDays(r, from, to, { offFri: 0, offSat: 0 }).length; t.permits += n; t.hours += n * attHours(r); }
+      else t[r.type === 'Absence' ? 'absence' : 'remote'] += attDays(r, from, to, s).length;
+    });
+    return t;
+  }
+
+  /* ---------- in-house work for the group's own companies ---------- */
+  var IH = ['New', 'In Progress', 'Review', 'On Hold', 'Done'];
 
   function people(db) {
     var out = {};
@@ -202,6 +257,7 @@ var Core = (function () {
 
   return { F: F, FIELD: FIELD, GROUPS: GROUPS, DEPTS: DEPTS, KPIS: KPIS, KEYS: KEYS, DEFAULTS: DEFAULTS, groupOf: groupOf, isLead: isLead,
     addDays: addDays, addMonths: addMonths, diffDays: diffDays, parseDate: parseDate, isExample: isExample, endOf: endOf, pkg: pkg, live: live, norm: norm,
+    MODS: MODS, lvl: lvl, ATT: ATT, parseTime: parseTime, attType: attType, staff: staff, readAtt: readAtt, isOff: isOff, attDays: attDays, attHours: attHours, attSum: attSum, IH: IH,
     settings: settings, grade: grade, points: points, renewalItems: renewalItems, tally: tally, people: people, kpi: kpi };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

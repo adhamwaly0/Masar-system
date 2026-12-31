@@ -1,10 +1,10 @@
 (function () {
   'use strict';
   var $ = function (s, r) { return (r || document).querySelector(s); }, $$ = function (s, r) { return Array.from((r || document).querySelectorAll(s)); };
-  var S = { view: 'home', f: { q: '', status: '', pkg: '', who: '' }, rf: { group: '', mine: '', done: false }, kd: '', per: 'q0', custom: {}, data: null, kpi: null, demo: null, busy: 0 };
+  var S = { view: 'home', f: { q: '', status: '', pkg: '', who: '' }, rf: { group: '', mine: '', done: false }, kd: '', am: '', ag: '', hf: { company: '', group: '', done: false }, per: 'q0', custom: {}, data: null, kpi: null, demo: null, busy: 0 };
   var AR = { Onboarding: 'أونبوردنج', Active: 'شغال', 'On Hold': 'متوقف مؤقتًا', Churned: 'مشي', Expired: 'منتهية', 'Renewal Due': 'قربت تخلص', Good: 'كويس', 'At Risk': 'في خطر', Critical: 'حرج', High: 'عالية', Medium: 'متوسطة', Low: 'منخفضة',
-    New: 'جديد', 'In Progress': 'شغالين عليه', Delivered: 'اتسلّم', Revision: 'محتاج تعديل', Accepted: 'اتقبل', Cancelled: 'اتلغى', Renewal: 'تجديد', Extension: 'تمديد', Lost: 'مجددش', Yes: 'اتحصّل', No: 'لسه' };
-  var TONE = { Active: 'ok', Good: 'ok', Accepted: 'ok', Renewal: 'ok', Extension: 'ok', Yes: 'ok', Onboarding: 'info', 'In Progress': 'info', Delivered: 'info', 'Renewal Due': 'warn', 'At Risk': 'warn', Revision: 'warn', No: 'warn', 'On Hold': 'mute', New: 'mute', Cancelled: 'mute', Expired: 'bad', Critical: 'bad', Churned: 'bad', Lost: 'bad' };
+    New: 'جديد', 'In Progress': 'شغالين عليه', Delivered: 'اتسلّم', Revision: 'محتاج تعديل', Accepted: 'اتقبل', Cancelled: 'اتلغى', Renewal: 'تجديد', Extension: 'تمديد', Lost: 'مجددش', Yes: 'اتحصّل', No: 'لسه', Review: 'مستني مراجعة', Done: 'خلص', Permit: 'إذن', Absence: 'غياب', Remote: 'ريموت' };
+  var TONE = { Active: 'ok', Good: 'ok', Accepted: 'ok', Renewal: 'ok', Extension: 'ok', Yes: 'ok', Onboarding: 'info', 'In Progress': 'info', Delivered: 'info', 'Renewal Due': 'warn', 'At Risk': 'warn', Revision: 'warn', No: 'warn', 'On Hold': 'mute', New: 'mute', Cancelled: 'mute', Expired: 'bad', Critical: 'bad', Churned: 'bad', Lost: 'bad', Done: 'ok', Review: 'warn', Permit: 'warn', Absence: 'bad', Remote: 'info' };
   var TYPES = { media: ['حملة جديدة', 'تعديل حملة', 'تقرير أداء', 'مشكلة تقنية', 'أخرى'], social: ['استراتيجية', 'خطة محتوى', 'تعديل محتوى', 'نشر', 'أخرى'], seo: ['تحسين صفحات', 'كلمات مفتاحية', 'تقرير', 'مشكلة تقنية', 'أخرى'], graphic: ['تصميم', 'كاروسيل', 'فيديو', 'تعديل تصميم', 'أخرى'], account: ['بيانات ناقصة', 'موافقة العميل', 'ملفات أو صور', 'صلاحيات وصول', 'أخرى'] };
 
   function h(v) { return String(v === null || v === undefined ? '' : v).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
@@ -18,7 +18,12 @@
   function client(id) { return S.data.clients.filter(function (c) { return c.id === id; })[0]; }
   function admin() { return S.data.me.role === 'admin'; }
   function group() { return Core.groupOf(S.data.me.dept); }
-  function account() { return admin() || group() === 'account'; }
+  function free() { return admin() || !S.data.me.dept; } // no job: the levels the admin picked decide
+  function account() { return free() || group() === 'account'; }
+  function lead() { return free() || Core.isLead(S.data.me.dept); }
+  function can(m, n) { return Core.lvl(S.data.me, m) >= (n || 2); }
+  function ico(n) { return '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">' + ICONS[n] + '</svg>'; }
+  function dot(v, t, label) { return '<span class="dot ' + (t || TONE[v] || 'mute') + '">' + h(label || tr(v)) + '</span>'; }
 
   /* ---------- transport ---------- */
   function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { return null; } }
@@ -38,7 +43,11 @@
     try { await fn(); if (done) toast(done); } catch (e) { toast(e.message, true); }
     finally { S.busy = 0; document.body.classList.remove('busy'); }
   }
-  async function refresh() { S.data = await call('data'); S.at = Date.now(); render(); }
+  async function refresh() {
+    var d = await call('data');
+    if (!d.attendance) { d.attendance = []; d.inhouse = []; d.ready = false; } // server code older than this page
+    S.data = d; S.at = Date.now(); render();
+  }
   async function save(action, p, done) { await act(async function () { await call(action, p); close(); S.kpi = null; await refresh(); }, done); }
 
   function theme(v) { if (v) { store('massar_theme', v); document.documentElement.dataset.theme = v; } return document.documentElement.dataset.theme; }
@@ -47,36 +56,54 @@
   /* ---------- login ---------- */
   function login(msg) {
     var api = apiUrl();
-    $('#app').innerHTML = '<div class="gate"><div class="gate-brand"><img src="assets/logo-white.svg" alt="Massar Group"><p>سيستم الأكونت والتيك</p></div><div class="gate-form">' +
+    $('#app').innerHTML = '<div class="gate"><div class="gate-brand"><img src="assets/logo-white.svg" alt="Massar Group"><p>سيستم القسم الفني</p></div><div class="gate-form">' +
       (api ? '<form data-form="login"><h1>تسجيل الدخول</h1>' + (msg ? '<p class="err">' + h(msg) + '</p>' : '') + '<label>اليوزر<input name="username" dir="ltr" autocomplete="username" required></label><label>الباسورد<input name="password" type="password" dir="ltr" autocomplete="current-password" required></label><button class="btn">دخول</button></form>'
         : '<form data-form="connect"><h1>ربط السيستم بالشيت</h1><p>الصق لينك الـ Web app اللي طلعلك من Apps Script.</p><label>اللينك<input name="url" dir="ltr" placeholder="https://script.google.com/macros/s/…/exec" required></label><button class="btn">ربط</button></form>') +
       '<button class="link" data-act="demo">جرّب السيستم ببيانات وهمية</button>' + (api && !window.MASSAR_API ? '<button class="link" data-act="unlink">تغيير لينك الربط</button>' : '') + '</div></div>';
   }
   function startDemo() {
     S.demo = MemStore(demoSeed()); var P = S.demo.people();
-    S.personas = [{ username: 'demo-admin', name: 'الإدارة', role: 'admin' }].concat(['amtl', 'am', 'mtl', 'mb', 'gd'].map(function (d) { return { username: 'demo-' + d, name: P[d][0], role: 'member', dept: d, person: P[d][0] }; }));
+    S.personas = [{ username: 'demo-admin', name: 'الإدارة', role: 'admin' }].concat(['amtl', 'am', 'mtl', 'mb', 'gd'].map(function (d) { return { username: 'demo-' + d, name: P[d][0], role: 'member', dept: d, person: P[d][0] }; }),
+      [{ username: 'demo-hr', name: 'HR (يوزر مخصص)', role: 'custom', perms: { attendance: 2 }, scope: 'own' }, { username: 'demo-view', name: 'مدير شركة Massar (يشوف بس)', role: 'custom', perms: { clients: 1, renewals: 1, inhouse: 1, kpi: 1 }, scope: ['Massar'] }]);
     S.persona = S.personas[0]; S.kpi = null; S.view = 'home'; act(refresh);
   }
 
   /* ---------- shell ---------- */
   function nav() {
-    var v = [['home', 'الداش بورد'], ['clients', 'العملاء'], ['requests', 'الطلبات'], ['renewals', 'التجديدات'], ['kpi', admin() || Core.isLead(S.data.me.dept) ? 'KPI الفريق' : 'الـ KPI بتاعي']];
-    if (admin()) v.push(['import', 'رفع شيت'], ['users', 'اليوزرات'], ['settings', 'إعدادات KPI']);
-    return v;
+    var L = { home: ['الداش بورد', 'house'], clients: ['العملاء', 'users'], requests: ['الطلبات', 'message-square-text'], renewals: ['التجديدات', 'repeat'], inhouse: ['الإن هاوس', 'building-2'], attendance: ['الحضور', 'calendar-check-2'], kpi: [lead() ? 'KPI الفريق' : 'الـ KPI بتاعي', 'chart-no-axes-column'] };
+    return Object.keys(L).filter(function (k) { return k === 'home' || can(k, 1); }).map(function (k) { return [k].concat(L[k]); });
   }
+  function tools() { return admin() ? [['import', 'رفع شيت عملاء', 'upload'], ['users', 'اليوزرات والصلاحيات', 'user-cog'], ['settings', 'الإعدادات', 'sliders-horizontal']] : []; }
+  function role(me) { return me.role === 'admin' ? 'إدارة · صلاحية كاملة' : me.dept ? Core.FIELD[me.dept].label : 'صلاحيات مخصصة'; }
+  function urgent() { return S.data.requests.filter(isLate).length + (can('renewals', 1) ? dueList().filter(function (c) { return left(c) <= 7; }).length : 0) + S.data.inhouse.filter(ihLate).length; }
   function render() {
     if (!S.data) return;
-    var keep = document.activeElement && document.activeElement.id, pos = keep && document.activeElement.selectionStart;
-    var late = S.data.requests.filter(isLate).length, me = S.data.me;
-    $('#app').innerHTML = '<aside><img src="assets/logo-white.svg" alt="Massar Group"><nav>' + nav().map(function (n) { return '<button data-act="go" data-v="' + n[0] + '"' + (S.view === n[0] ? ' aria-current="page"' : '') + '>' + n[1] + (n[0] === 'requests' && late ? '<b class="num">' + late + '</b>' : '') + '</button>'; }).join('') + '</nav>' +
-      '<div class="me"><strong>' + h(me.name) + '</strong><span>' + (me.role === 'admin' ? 'صلاحية كاملة' : h(Core.FIELD[me.dept].label)) + '</span>' + '<button data-act="theme">' + (theme() === 'light' ? 'الوضع الداكن' : 'الوضع الفاتح') + '</button>' + (S.demo ? '<button data-act="exit">خروج من التجربة</button>' : '<button data-act="pw">تغيير الباسورد</button><button data-act="logout">خروج</button>') + '</div></aside><main>' +
+    if (!nav().concat(tools()).some(function (n) { return n[0] === S.view; })) S.view = 'home';
+    var keep = document.activeElement && document.activeElement.id, pos = keep && document.activeElement.selectionStart, side = S.shown === S.view ? $$('#view .scroll').map(function (e) { return e.scrollLeft; }) : [];
+    var late = { requests: S.data.requests.filter(isLate).length, inhouse: S.data.inhouse.filter(ihLate).length }, me = S.data.me, u = urgent();
+    function rail(n, on) { return '<button data-act="' + n[0] + '"' + (n[3] || '') + ' data-tip="' + n[1] + '" aria-label="' + n[1] + '"' + (on ? ' aria-current="true"' : '') + '>' + ico(n[2]) + '</button>'; }
+    $('#app').innerHTML = '<div class="frame"><header class="bar"><button class="pill brand" data-act="go" data-v="home" aria-label="الداش بورد"><img class="lw" src="assets/logo-white.svg" alt="Massar Group"><img class="ld" src="assets/logo-dark.svg" alt="Massar Group"></button>' +
+      '<nav class="pill">' + nav().map(function (n) { return '<button data-act="go" data-v="' + n[0] + '"' + (S.view === n[0] ? ' aria-current="page"' : '') + '>' + n[1] + (late[n[0]] ? '<b class="num">' + late[n[0]] + '</b>' : '') + '</button>'; }).join('') + '</nav>' +
+      '<div class="end-side"><div class="pill icons">' + (can('clients', 1) ? '<button data-act="find" data-tip="دوّر على عميل" aria-label="دوّر على عميل">' + ico('search') + '</button>' : '') + '<button data-act="bell" data-tip="محتاج تصرف دلوقتي" aria-label="محتاج تصرف دلوقتي: ' + u + '">' + ico('bell') + (u ? '<i class="ping"></i>' : '') + '</button></div>' +
+      '<button class="pill user" data-act="menu" aria-haspopup="dialog"><span class="ava">' + h((me.name || '').replace(/[()]/g, '').split(' ').slice(0, 2).map(function (w) { return w[0]; }).join(' ')) + '</span><span class="who"><strong>' + h(me.name) + '</strong><small>' + h(role(me)) + '</small></span>' + ico('chevron-down') + '</button></div></header>' +
+      '<div class="body"><aside><div class="pill">' + rail(['theme', 'الوضع الفاتح', 'sun', ' data-v="light"'], theme() === 'light') + rail(['theme', 'الوضع الداكن', 'moon', ' data-v="dark"'], theme() !== 'light') + '</div>' +
+      '<div class="pill">' + tools().map(function (t) { return rail(['go', t[1], t[2], ' data-v="' + t[0] + '"'], S.view === t[0]); }).join('') + rail(['refresh', 'اقرا آخر نسخة من الشيت', 'refresh-cw']) + '</div>' +
+      '<div class="pill">' + (S.demo ? rail(['exit', 'خروج من التجربة', 'log-out']) : rail(['pw', 'تغيير الباسورد', 'key-round']) + rail(['logout', 'خروج', 'log-out'])) + '</div></aside><main>' +
       (S.demo ? '<div class="demo"><span>نسخة تجربة: كل الأسماء والأرقام هنا وهمية.</span><label>شوف السيستم كـ <select data-ch="persona">' + S.personas.map(function (p, i) { return '<option value="' + i + '"' + (p === S.persona ? ' selected' : '') + '>' + h(p.name) + '</option>'; }).join('') + '</select></label></div>' : '') +
-      '<div id="view">' + V[S.view]() + '</div></main>';
+      '<div id="view">' + V[S.view]() + '</div></main></div></div>';
+    S.shown = S.view; $$('#view .scroll').forEach(function (e, i) { if (side[i]) e.scrollLeft = side[i]; });
     if (keep && $('#' + keep)) { var el = $('#' + keep); el.focus(); try { el.setSelectionRange(pos, pos); } catch (e) { /* not a text field */ } }
   }
-  function head(t, right) { return '<header class="top"><h1>' + t + '</h1><div class="tools">' + (right || '') + '<button class="btn ghost" data-act="refresh" title="يقرأ آخر نسخة من الشيت">تحديث</button></div></header>'; }
+  function menu() {
+    var me = S.data.me, light = theme() === 'light';
+    open('<h2>' + h(me.name) + '</h2><p class="sub">' + h(role(me)) + '</p><ul class="menu">' + tools().map(function (t) { return '<li><button data-act="go" data-v="' + t[0] + '">' + ico(t[2]) + t[1] + '</button></li>'; }).join('') +
+      '<li><button data-act="theme" data-v="' + (light ? 'dark' : 'light') + '">' + ico(light ? 'moon' : 'sun') + (light ? 'الوضع الداكن' : 'الوضع الفاتح') + '</button></li><li><button data-act="refresh">' + ico('refresh-cw') + 'اقرا آخر نسخة من الشيت</button></li>' +
+      (S.demo ? '<li><button data-act="exit">' + ico('log-out') + 'خروج من التجربة</button></li>' : '<li><button data-act="pw">' + ico('key-round') + 'تغيير الباسورد</button></li><li><button data-act="logout">' + ico('log-out') + 'خروج</button></li>') + '</ul>', 'small');
+  }
+  function head(t, right, sub) { return '<header class="top"><div><h1>' + t + '</h1>' + (sub ? '<p>' + sub + '</p>' : '') + '</div>' + (right ? '<div class="tools">' + right + '</div>' : '') + '</header>'; }
   function empty(t) { return '<p class="empty">' + t + '</p>'; }
   function isOpen(r) { return ['New', 'In Progress', 'Revision'].indexOf(r.status) >= 0; }
+  function ihLate(r) { return r.status !== 'Done' && r.status !== 'On Hold' && !!r.due && r.due < S.data.today; }
   function isLate(r) { return isOpen(r) && !r.delivered && r.due < S.data.today; }
   function left(c) { return c.end ? Core.diffDays(c.end, S.data.today) : null; }
   function days(n) { return n === 0 ? 'النهارده' : n > 0 ? 'باقي <bdi class="num">' + n + '</bdi> يوم' : 'فات <bdi class="num">' + (-n) + '</bdi> يوم'; }
@@ -103,22 +130,27 @@
   /* ---------- views ---------- */
   var V = {
     home: function () {
-      loadKpi(); var d = S.data, live = d.clients.filter(function (c) { return c.status !== 'Churned'; }), due = dueList(), late = d.requests.filter(isLate), risk = live.filter(atRisk);
-      var k = S.kpi, target = d.settings['target.renewal'], mine = k && !admin() ? k.rows.filter(function (r) { return r.dept === d.me.dept && r.person === d.me.person; })[0] : null, rate = k ? (admin() ? k.company.rate : mine ? mine.parts.renewal.value : null) : undefined;
-      var tiles = '<section class="tiles"><button data-act="go" data-v="kpi" class="hero"><span>' + (admin() ? 'نسبة تجديد الشركة' : 'نسبة التجديد بتاعتك') + ' · ' + PER[S.per] + '</span><strong>' + (rate === undefined ? '…' : rate === null ? '—' : pct(rate)) + '</strong><em>' + (rate === null ? 'مفيش باقات اتحسمت في الفترة' : 'التارجت ' + pct(target)) + '</em></button>' +
-        [['عملاء شغالين', live.length, 'clients'], ['باقات محتاجة تجديد', due.length, 'renewals'], ['طلبات متأخرة', late.length, 'requests'], ['حسابات في خطر', risk.length, 'clients']].map(function (x) { return '<button data-act="go" data-v="' + x[2] + '"><span>' + x[0] + '</span><strong class="num">' + x[1] + '</strong></button>'; }).join('') + '</section>';
-      var todo = due.slice(0, 5).map(function (c) { return '<li data-act="client" data-id="' + h(c.id) + '" tabindex="0"><b>' + h(c.brand || c.name) + '</b><span>الباقة ' + days(left(c)) + '</span>' + tag(c.pkg) + '</li>'; })
-        .concat(late.slice(0, 5).map(function (r) { return '<li data-act="request" data-id="' + h(r.id) + '" tabindex="0"><b>' + h(r.title) + '</b><span>' + h(r.brand) + ' · ' + h(r.assignee || r.leader) + ' · ' + days(Core.diffDays(r.due, d.today)) + '</span>' + tag('متأخر', 'bad') + '</li>'; }));
-      return head('الداش بورد', perPick()) + tiles + '<div class="dash">' + trend() + byDept(k, target) + workload(live) + mix(live) +
-        '<section class="panel"><h2>محتاج تصرف دلوقتي</h2>' + (todo.length ? '<ul class="todo">' + todo.join('') + '</ul>' : empty('مفيش تجديدات قريبة ولا طلبات متأخرة.')) + '</section><div class="stack">' + reqStats() + top(k) + quality() + '</div></div>';
+      if (can('kpi', 1)) loadKpi();
+      var d = S.data, k = S.kpi, target = d.settings['target.renewal'], hr = new Date().getHours();
+      var live = d.clients.filter(function (c) { return c.status !== 'Churned'; }), seeC = can('clients', 1), seeR = can('renewals', 1), seeQ = can('requests', 1);
+      var mine = k && !free() ? k.rows.filter(function (r) { return r.dept === d.me.dept && r.person === d.me.person; })[0] : null, rate = !k ? undefined : free() ? k.company.rate : mine ? mine.parts.renewal.value : null;
+      var out = head((hr < 12 ? 'صباح الخير' : 'مساء الخير') + '، ' + h(d.me.name), can('kpi', 1) ? perPick() : '', 'اللي محتاج متابعة النهارده ' + dt(d.today));
+      var a = seeC ? clientsCard(live) : '', b = tilesCard(live, rate, target, seeC, seeR, seeQ), c = seeR ? trend() : '';
+      out += '<div class="dash">' + a + b + c;
+      var side = (can('kpi', 1) ? targetCard(rate, target) : '') + (can('attendance', 1) ? todayCard() : '');
+      out += (side ? '<div class="stack s4">' + side + '</div>' : '') + (seeR || seeQ || can('inhouse', 1) ? actionCard(side ? 's8' : 's12') : '');
+      if (seeC) out += (can('kpi', 1) ? byDept(k, target) : '') + workload(live) + mix(live);
+      if (seeQ) out += reqStats();
+      if (can('kpi', 1)) out += top(k);
+      return out + (seeC ? quality() : '') + '</div>';
     },
     clients: function () {
       var f = S.f, q = Core.norm(f.q), list = S.data.clients.filter(function (c) {
-        return (!q || Core.F.some(function (x) { return (x.type === 'text' || x.type === 'person') && Core.norm(c[x.key]).indexOf(q) >= 0; })) && (!f.status || c.status === f.status) && (!f.pkg || c.pkg === f.pkg) && (!f.who || Core.DEPTS.some(function (d) { return c[d] === f.who; }));
+        return (!q || Core.F.some(function (x) { return (x.type === 'text' || x.type === 'person') && Core.norm(c[x.key]).indexOf(q) >= 0; })) && (!f.status || c.status === f.status) && (!f.pkg || c.pkg === f.pkg) && (!f.company || c.company === f.company) && (!f.risk || (c.status !== 'Churned' && atRisk(c))) && (!f.who || Core.DEPTS.some(function (d) { return c[d] === f.who; }));
       });
       var who = {}; S.data.clients.forEach(function (c) { Core.DEPTS.forEach(function (d) { if (c[d]) who[c[d]] = 1; }); });
-      return head('العملاء', (S.data.sheetUrl ? '<a class="btn ghost" target="_blank" rel="noopener" href="' + h(S.data.sheetUrl) + '">افتح الشيت</a>' : '') + (account() ? '<button class="btn" data-act="newclient">عميل جديد</button>' : '')) +
-        '<div class="filters"><input id="q" type="search" data-in="q" placeholder="دوّر باسم العميل أو البراند أو الشخص" value="' + h(f.q) + '"><select data-ch="status" aria-label="حالة العميل">' + opts(S.data.options.status || [], f.status, 'كل الحالات') + '</select><select data-ch="pkg" aria-label="حالة الباقة">' + opts(['Active', 'Renewal Due', 'Expired'], f.pkg, 'كل الباقات') + '</select><select data-ch="who" aria-label="الشخص">' + opts(Object.keys(who).sort(), f.who, 'كل الأشخاص') + '</select><span class="count">' + list.length + ' عميل</span></div>' +
+      return head('العملاء', (S.data.sheetUrl ? '<a class="btn ghost" target="_blank" rel="noopener" href="' + h(S.data.sheetUrl) + '">افتح الشيت</a>' : '') + (can('clients') && account() ? '<button class="btn" data-act="newclient">عميل جديد</button>' : '')) +
+        '<div class="filters"><input id="q" type="search" data-in="q" placeholder="دوّر باسم العميل أو البراند أو الشخص" value="' + h(f.q) + '"><select data-ch="company" aria-label="الشركة">' + opts(S.data.options.company || [], f.company, 'كل الشركات') + '</select><select data-ch="status" aria-label="حالة العميل">' + opts(S.data.options.status || [], f.status, 'كل الحالات') + '</select><select data-ch="pkg" aria-label="حالة الباقة">' + opts(['Active', 'Renewal Due', 'Expired'], f.pkg, 'كل الباقات') + '</select><select data-ch="who" aria-label="الشخص">' + opts(Object.keys(who).sort(), f.who, 'كل الأشخاص') + '</select><label class="check"><input type="checkbox" data-ch="risk"' + (f.risk ? ' checked' : '') + '> في خطر بس</label><span class="count">' + list.length + ' عميل</span></div>' +
         (list.length ? '<div class="scroll"><table><thead><tr><th>العميل</th><th>الأكونت</th><th>الميديا</th><th>السوشيال</th><th>SEO</th><th>نهاية الباقة</th><th>الباقة</th><th>الحالة</th><th>الصحة</th><th>آخر متابعة</th></tr></thead><tbody>' + list.map(function (c) {
           return '<tr data-act="client" data-id="' + h(c.id) + '" tabindex="0"><td><b>' + h(c.brand || c.name) + '</b><small>' + h(c.id) + (c.company ? ' · ' + h(c.company) : '') + '</small></td>' + ['am', 'mb', 'sm', 'seo'].map(function (d) { return '<td>' + (h(c[d]) || '<span class="nil">—</span>') + '</td>'; }).join('') + '<td>' + (c.end ? dt(c.end) + '<small>' + days(left(c)) + '</small>' : '<span class="nil">ناقص</span>') + '</td><td>' + tag(c.pkg) + '</td><td>' + tag(c.status) + '</td><td>' + tag(c.health) + '</td><td>' + (dt(c.updated) || '<span class="nil">—</span>') + '</td></tr>';
         }).join('') + '</tbody></table></div>' : empty(S.data.clients.length ? 'مفيش عملاء بالفلتر ده.' : 'لسه مفيش عملاء متوزعين عليك.'));
@@ -126,7 +158,7 @@
     requests: function () {
       var f = S.rf, me = S.data.me, list = S.data.requests.filter(function (r) { return (!f.group || r.group === f.group) && (!f.mine || (f.mine === 'do' ? r.doer : f.mine === 'late' ? isLate(r) : r.by === me.username)); }), cols = ['New', 'In Progress', 'Revision', 'Delivered'].concat(f.done ? ['Accepted'] : []), names = {};
       Object.keys(Core.GROUPS).forEach(function (g) { names[g] = Core.GROUPS[g].label; });
-      return head('الطلبات بين الأكونت والتيك', '<button class="btn" data-act="newreq">طلب جديد</button>') +
+      return head('الطلبات بين الأكونت والتيك', can('requests') ? '<button class="btn" data-act="newreq">طلب جديد</button>' : '') +
         '<div class="filters"><select data-ch="rgroup" aria-label="القسم">' + opts(Object.keys(names), f.group, 'كل الأقسام', names) + '</select><select data-ch="rmine" aria-label="الطلبات">' + opts(['do', 'by', 'late'], f.mine, 'كل الطلبات', { do: 'المطلوب مني / من فريقي', by: 'اللي أنا طلبتها', late: 'المتأخر بس' }) + '</select><label class="check"><input type="checkbox" data-ch="rdone"' + (f.done ? ' checked' : '') + '> اعرض المقبول</label></div><div class="board">' +
         cols.map(function (s) {
           var l = list.filter(function (r) { return r.status === s; }).sort(function (a, b) { return s === 'Accepted' ? (a.accepted < b.accepted ? 1 : -1) : a.due < b.due ? -1 : 1; }).slice(0, 60);
@@ -136,10 +168,10 @@
     renewals: function () {
       var due = dueList(), log = S.data.renewals.slice().sort(function (a, b) { return a.decided < b.decided ? 1 : -1; }), me = S.data.me;
       return head('التجديدات') + '<section class="panel"><h2>باقات بتخلص خلال 30 يوم أو خلصت من غير قرار</h2>' + (due.length ? '<div class="scroll"><table><thead><tr><th>العميل</th><th>الأكونت</th><th>نهاية الباقة</th><th>الصحة</th><th></th></tr></thead><tbody>' + due.map(function (c) {
-        return '<tr><td><button class="link" data-act="client" data-id="' + h(c.id) + '">' + h(c.brand || c.name) + '</button></td><td>' + (h(c.am) || '<span class="nil">—</span>') + '</td><td>' + dt(c.end) + '<small>' + days(left(c)) + '</small></td><td>' + tag(c.health) + '</td><td class="end">' + (account() ? '<button class="btn small" data-act="renew" data-id="' + h(c.id) + '">سجّل القرار</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>' : empty('مفيش باقات قربت تخلص.')) + '</section>' +
+        return '<tr><td>' + (can('clients', 1) ? '<button class="link" data-act="client" data-id="' + h(c.id) + '">' + h(c.brand || c.name) + '</button>' : '<b>' + h(c.brand || c.name) + '</b>') + '</td><td>' + (h(c.am) || '<span class="nil">—</span>') + '</td><td>' + dt(c.end) + '<small>' + days(left(c)) + '</small></td><td>' + tag(c.health) + '</td><td class="end">' + (can('renewals') && account() && c.act !== false ? '<button class="btn small" data-act="renew" data-id="' + h(c.id) + '">سجّل القرار</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>' : empty('مفيش باقات قربت تخلص.')) + '</section>' +
         '<section class="panel"><h2>سجل التجديدات</h2>' + (log.length ? '<div class="scroll"><table><thead><tr><th>العميل</th><th>النتيجة</th><th>نهاية الباقة القديمة</th><th>المدة الجديدة</th><th>التحصيل</th><th>السبب / ملاحظات</th><th>مصدر التسجيل</th><th></th></tr></thead><tbody>' + log.slice(0, 300).map(function (r) {
-          var can = r.type !== 'Lost' && (admin() || (me.dept === 'amtl' && r.amtl === me.person));
-          return '<tr><td><b>' + h(r.brand) + '</b></td><td>' + (admin() && r.type !== 'Lost' ? '<select data-ch="rtype" data-id="' + h(r.id) + '" aria-label="نوع السجل">' + opts(['Renewal', 'Extension'], r.type) + '</select>' : tag(r.type)) + '</td><td>' + dt(r.cycleEnd) + '</td><td>' + (r.duration ? '<bdi class="num">' + h(r.duration) + '</bdi> شهر' : '') + '</td><td>' + (r.type === 'Lost' ? '' : tag(r.collected || 'No') + (can ? ' <button class="link" data-act="collect" data-id="' + h(r.id) + '" data-to="' + (r.collected === 'Yes' ? '' : '1') + '">' + (r.collected === 'Yes' ? 'إلغاء' : 'أكّد التحصيل') + '</button>' : '')) + '</td><td>' + h(r.reason) + '</td><td>' + (r.source === 'Sheet' ? 'اتسجل تلقائي من الشيت' : h(r.by)) + '</td><td class="end">' + (admin() ? '<button class="link" data-act="delrenew" data-id="' + h(r.id) + '">حذف</button>' : '') + '</td></tr>';
+          var ok = r.type !== 'Lost' && can('renewals') && (free() || (me.dept === 'amtl' && r.amtl === me.person));
+          return '<tr><td><b>' + h(r.brand) + '</b></td><td>' + (admin() && r.type !== 'Lost' ? '<select data-ch="rtype" data-id="' + h(r.id) + '" aria-label="نوع السجل">' + opts(['Renewal', 'Extension'], r.type) + '</select>' : tag(r.type)) + '</td><td>' + dt(r.cycleEnd) + '</td><td>' + (r.duration ? '<bdi class="num">' + h(r.duration) + '</bdi> شهر' : '') + '</td><td>' + (r.type === 'Lost' ? '' : tag(r.collected || 'No') + (ok ? ' <button class="link" data-act="collect" data-id="' + h(r.id) + '" data-to="' + (r.collected === 'Yes' ? '' : '1') + '">' + (r.collected === 'Yes' ? 'إلغاء' : 'أكّد التحصيل') + '</button>' : '')) + '</td><td>' + h(r.reason) + '</td><td>' + (r.source === 'Sheet' ? 'اتسجل تلقائي من الشيت' : h(r.by)) + '</td><td class="end">' + (admin() ? '<button class="link" data-act="delrenew" data-id="' + h(r.id) + '">حذف</button>' : '') + '</td></tr>';
         }).join('') + '</tbody></table></div>' : empty('أول ما تسجل تجديد، أو تغيّر بداية الباقة في الشيت، هيظهر هنا.')) + (S.data.settings.requireCollected ? '<p class="note">التجديد بيدخل في النسبة بعد تأكيد التحصيل، زي ما دليل الحوافز بيقول.</p>' : '') + '</section>';
     },
     kpi: function () {
@@ -148,7 +180,7 @@
       if (!k) return head('KPI', tools) + empty('بيحسب…');
       var depts = Core.DEPTS.filter(function (d) { return k.rows.some(function (r) { return r.dept === d; }); }); if (depts.indexOf(S.kd) < 0) S.kd = '';
       var rows = k.rows.filter(function (r) { return !S.kd || r.dept === S.kd; }).sort(function (a, b) { return (b.score === null ? -1 : b.score) - (a.score === null ? -1 : a.score); });
-      return head(nav()[4][1], tools) + (depts.length > 1 ? '<div class="tabs"><button data-act="kd" data-v=""' + (S.kd ? '' : ' aria-pressed="true"') + '>الكل</button>' + depts.map(function (d) { return '<button data-act="kd" data-v="' + d + '"' + (S.kd === d ? ' aria-pressed="true"' : '') + '>' + h(Core.FIELD[d].label) + '</button>'; }).join('') + '</div>' : '') +
+      return head(lead() ? 'KPI الفريق' : 'الـ KPI بتاعي', tools) + (depts.length > 1 ? '<div class="tabs"><button data-act="kd" data-v=""' + (S.kd ? '' : ' aria-pressed="true"') + '>الكل</button>' + depts.map(function (d) { return '<button data-act="kd" data-v="' + d + '"' + (S.kd === d ? ' aria-pressed="true"' : '') + '>' + h(Core.FIELD[d].label) + '</button>'; }).join('') + '</div>' : '') +
         '<div class="scroll"><table class="kpi"><thead><tr><th>الشخص</th><th>النتيجة</th><th>نسبة التجديد</th><th>نصيبه من تجديدات الشركة</th><th>في الميعاد</th><th>من أول مرة</th><th>صحة الحسابات</th><th>تقييم المدير</th><th>عملاء حاليين</th></tr></thead><tbody>' + rows.map(function (r) {
           var p = r.parts, x = p.renewal;
           return '<tr data-act="person" data-d="' + r.dept + '" data-p="' + h(r.person) + '" tabindex="0"><td><b>' + h(r.person) + '</b><small>' + h(Core.FIELD[r.dept].label) + '</small></td><td>' + (r.score === null ? '' : '<strong class="num">' + Math.round(r.score) + '</strong> ') + '<span class="tag ' + ({ top: 'ok', good: 'ok', mid: 'warn', low: 'bad' }[r.grade.key] || 'mute') + '">' + r.grade.label + '</span></td><td>' + bar(x.value, t) + (x.n ? '<small><bdi class="num">' + x.ok + '</bdi> من <bdi class="num">' + x.n + '</bdi></small>' : '') + '</td><td>' + pct(r.share) + '</td><td>' + pct(p.ontime.value) + '</td><td>' + pct(p.quality.value) + '</td><td>' + pct(p.health.value) + '</td><td>' + pct(p.review.value) + '</td><td class="num">' + r.clients + '</td></tr>';
@@ -166,42 +198,123 @@
     },
     users: function () {
       if (!S.users) { call('users').then(function (r) { S.users = r.users; if (S.view === 'users') render(); }).catch(function (e) { toast(e.message, true); }); return head('اليوزرات') + empty('بيحمّل…'); }
-      return head('اليوزرات', '<button class="btn" data-act="newuser">يوزر جديد</button>') + (S.users.length ? '<div class="scroll"><table><thead><tr><th>الاسم</th><th>اليوزر</th><th>الصلاحية</th><th>الشخص في الشيت</th><th>الحالة</th><th></th></tr></thead><tbody>' + S.users.map(function (u) { return '<tr><td><b>' + h(u.name) + '</b></td><td><bdi>' + h(u.username) + '</bdi></td><td>' + (u.role === 'admin' ? 'إدارة' : h(Core.FIELD[u.dept].label)) + '</td><td>' + h(u.person) + '</td><td>' + tag(u.active ? 'شغال' : 'موقوف', u.active ? 'ok' : 'mute') + '</td><td class="end"><button class="link" data-act="edituser" data-id="' + h(u.username) + '">تعديل</button></td></tr>'; }).join('') + '</tbody></table></div>' : empty(S.demo ? 'اليوزرات بتشتغل بعد الربط بالشيت. جرّب تضيف واحد هنا.' : 'ضيف يوزر لكل شخص علشان يشوف عملاءه بس.')) +
-        '<p class="note">كل شخص بيشوف العملاء المتسجلين باسمه في الشيت بس. التيم ليدر بيشوف عملاء فريقه، والإدارة بتشوف كل حاجة.</p>';
+      return head('اليوزرات والصلاحيات', '<button class="btn" data-act="newuser">يوزر جديد</button>', 'كل يوزر بيشوف اللي إنت فاتحهوله بس، والصلاحية بتتراجع على السيرفر مع كل خطوة') + (S.users.length ? '<div class="scroll"><table><thead><tr><th>الاسم</th><th>اليوزر</th><th>الدور</th><th>بيشوف إيه</th><th>الشركات</th><th>الحالة</th><th></th></tr></thead><tbody>' + S.users.map(function (u) {
+        var M = Object.keys(Core.MODS), all = M.filter(function (m) { return Core.lvl(u, m); });
+        return '<tr><td><b>' + h(u.name) + '</b>' + (u.person && u.person !== u.name ? '<small>' + h(u.person) + '</small>' : '') + '</td><td><bdi>' + h(u.username) + '</bdi></td><td>' + h(u.role === 'admin' ? 'إدارة' : role(u)) + '</td><td class="wrap">' + (u.role === 'admin' ? 'كل حاجة' : all.length === M.length && u.dept ? 'كل الأقسام حسب وظيفته' : all.map(function (m) { return '<span class="tag">' + Core.MODS[m] + (Core.lvl(u, m) < 2 ? ' · يشوف بس' : '') + '</span>'; }).join(' ')) + '</td><td>' + (u.role === 'admin' || u.scope === 'all' ? 'الكل' : Array.isArray(u.scope) ? h(u.scope.join('، ')) : u.dept ? 'عملاؤه بس' : '—') + '</td><td>' + dot('', u.active ? 'ok' : 'mute', u.active ? 'شغال' : 'موقوف') + '</td><td class="end"><button class="link" data-act="edituser" data-id="' + h(u.username) + '">تعديل</button></td></tr>'; }).join('') + '</tbody></table></div>' : empty('ضيف يوزر لكل شخص، وحدد يشوف إيه.'));
+    },
+    attendance: function () {
+      var d = S.data, set = d.settings; if (!S.am) S.am = d.today.slice(0, 7);
+      var from = S.am + '-01', to = Core.addDays(Core.addMonths(from, 1), -1), days = [], x; for (x = from; x <= to; x = Core.addDays(x, 1)) days.push(x);
+      var names = {}; Object.keys(Core.GROUPS).forEach(function (g) { names[g] = Core.GROUPS[g].label; });
+      var ppl = Core.staff(d.people).filter(function (p) { return free() ? !S.ag || p.group === S.ag : p.group === group() && (Core.isLead(d.me.dept) || p.person === d.me.person); });
+      var rows = d.attendance.filter(function (r) { return !r.issue && r.from <= to && r.to >= from && (!free() || !S.ag || r.group === S.ag); }), bad = d.attendance.filter(function (r) { return r.issue; }), edit = can('attendance') && lead() && d.ready, sum = Core.attSum(rows, from, to, set);
+      var out = head('الأذونات والغياب والريموت', (d.attUrl ? '<a class="btn ghost" target="_blank" rel="noopener" href="' + h(d.attUrl) + '">' + ico('sheet') + 'افتح الشيت</a>' : '') + (lead() ? '<button class="btn ghost" data-act="attcsv">تنزيل CSV</button>' : '') + (edit ? '<button class="btn" data-act="newatt">' + ico('plus') + 'تسجيل</button>' : ''), lead() ? 'اللي يتكتب في الشيت بيظهر هنا، واللي يتسجل هنا بينزل في الشيت' : 'سجلك إنت بس');
+      if (!d.ready) out += '<div class="demo"><span>السيرفر محتاج تحديث: الصق النسخة الجديدة من Code.gs، شغّل setup، وبعدين انشر New version. وقتها الشيت هيتعمل لوحده.</span></div>';
+      out += '<div class="filters"><div class="month"><button data-act="mon" data-v="-1" aria-label="الشهر اللي قبله">' + ico('chevron-right') + '</button><b>' + MONTHS[+S.am.slice(5) - 1] + ' <bdi class="num">' + S.am.slice(0, 4) + '</bdi></b><button data-act="mon" data-v="1" aria-label="الشهر اللي بعده">' + ico('chevron-left') + '</button></div>' + (free() ? '<select data-ch="ag" aria-label="القسم">' + opts(Object.keys(names), S.ag, 'كل الأقسام', names) + '</select>' : '') + '</div>';
+      out += '<section class="minis">' + [['أذونات', sum.permits, 'Permit', sum.hours ? 'إجمالي ' + num(sum.hours) + ' ساعة' : ''], ['أيام غياب', sum.absence, 'Absence', ''], ['أيام ريموت', sum.remote, 'Remote', '']].map(function (m) { return '<div class="panel"><span class="lab"><i class="k ' + TONE[m[2]] + '"></i>' + m[0] + '</span><strong class="num">' + m[1] + '</strong><small>' + (m[3] || '&nbsp;') + '</small></div>'; }).join('') + '</section>';
+      if (bad.length && lead()) out += '<section class="panel"><h2>صفوف في الشيت محتاجة تصليح</h2><p>الصفوف دي مش محسوبة لحد ما تتصلح.</p><ul class="gaps">' + bad.map(function (r) { return '<li><b>' + h(r.id || 'صف من غير كود') + '</b> · ' + h(r.person || 'من غير اسم') + '<small>' + h(r.issue) + '</small></li>'; }).join('') + '</ul></section>';
+      out += ppl.length ? '<div class="scroll att"><table><thead><tr><th>الموظف</th>' + days.map(function (y) { return '<th class="num' + (Core.isOff(y, set) ? ' off' : '') + (y === d.today ? ' now' : '') + '">' + +y.slice(8) + '<small>' + WD[new Date(y + 'T00:00:00Z').getUTCDay()] + '</small></th>'; }).join('') + '<th>إذن</th><th>غياب</th><th>ريموت</th></tr></thead><tbody>' + ppl.map(function (p) {
+        var l = rows.filter(function (r) { return r.person === p.person && r.group === p.group; }), t = Core.attSum(l, from, to, set);
+        return '<tr><th scope="row">' + h(p.person) + (S.ag || !free() ? '' : '<small>' + names[p.group] + '</small>') + '</th>' + days.map(function (y) {
+          var off = Core.isOff(y, set), on = l.filter(function (r) { return r.from <= y && r.to >= y && (!off || r.type === 'Permit'); }), r = on.filter(function (q) { return q.type !== 'Permit'; })[0] || on[0];
+          return '<td class="' + (off ? 'off' : '') + (y === d.today ? ' now' : '') + '"' + (r ? ' data-tip="' + h(on.map(attLine).join('\n')) + '"' : '') + (edit && (!r || r.can) ? ' data-act="attcell"' + (r ? ' data-id="' + h(r.id) + '"' : ' data-p="' + h(p.person) + '" data-g="' + p.group + '" data-d="' + y + '"') : '') + '>' + (r ? '<i class="c ' + TONE[r.type] + '">' + { Permit: 'إ', Absence: 'غ', Remote: 'ر' }[r.type] + '</i>' : '') + '</td>';
+        }).join('') + '<td class="num">' + (t.permits || '') + '</td><td class="num">' + (t.absence || '') + '</td><td class="num">' + (t.remote || '') + '</td></tr>';
+      }).join('') + '</tbody></table></div><div class="legend under"><span><i class="k warn"></i>إذن</span><span><i class="k bad"></i>غياب</span><span><i class="k info"></i>ريموت</span><span><i class="k offk"></i>إجازة أسبوعية، مش محسوبة</span></div>' : empty('مفيش أسماء في قوايم الموظفين للقسم ده.');
+      var log = rows.slice().sort(function (a, b) { return a.from < b.from ? 1 : -1; });
+      return out + '<section class="panel"><h2>سجل الشهر</h2>' + (log.length ? '<div class="scroll"><table><thead><tr><th>الموظف</th><th>النوع</th><th>التاريخ</th><th>الساعات</th><th>السبب</th><th>سجّلها</th><th></th></tr></thead><tbody>' + log.map(function (r) {
+        return '<tr><td><b>' + h(r.person) + '</b><small>' + names[r.group] + '</small></td><td>' + dot(r.type) + '</td><td>' + dt(r.from) + (r.to !== r.from ? '<small>لحد ' + dt(r.to) + '</small>' : '') + '</td><td>' + (r.t1 ? '<bdi class="num" dir="ltr">' + r.t1 + (r.t2 ? ' - ' + r.t2 : '') + '</bdi>' : '') + '</td><td class="wrap">' + h(r.reason) + '</td><td>' + (h(r.by) || 'من الشيت') + '</td><td class="end">' + (r.can ? '<button class="link" data-act="attcell" data-id="' + h(r.id) + '">تعديل</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>' : empty('مفيش حاجة متسجلة في الشهر ده.')) + '</section>';
+    },
+    inhouse: function () {
+      var d = S.data, f = S.hf, names = {}, cos = (d.options.company || []).slice(); Object.keys(Core.GROUPS).forEach(function (g) { names[g] = Core.GROUPS[g].label; });
+      d.inhouse.forEach(function (r) { if (cos.indexOf(r.company) < 0) cos.push(r.company); });
+      if (!admin() && d.me.scope !== 'all') cos = cos.filter(function (c) { return (Array.isArray(d.me.scope) && d.me.scope.indexOf(c) >= 0) || d.inhouse.some(function (r) { return r.company === c; }); });
+      var out = head('الإن هاوس', can('inhouse') && lead() && d.ready ? '<button class="btn" data-act="newih">' + ico('plus') + 'مهمة جديدة</button>' : '', 'شغل القسم لشركات المجموعة نفسها، منفصل عن شغل العملاء');
+      if (!d.ready) out += '<div class="demo"><span>السيرفر محتاج تحديث: الصق النسخة الجديدة من Code.gs، شغّل setup، وبعدين انشر New version.</span></div>';
+      out += '<section class="cos">' + cos.map(function (c) {
+        var l = d.inhouse.filter(function (r) { return r.company === c; }), done = l.filter(function (r) { return r.status === 'Done'; }).length, late = l.filter(ihLate).length, p = l.length ? done / l.length * 100 : 0;
+        return '<button class="panel" data-act="hco" data-v="' + h(c) + '"' + (f.company === c ? ' aria-pressed="true"' : '') + '><span class="phead"><b><bdi>' + h(c) + '</bdi></b>' + (late ? tag(late + ' متأخر', 'bad') : '') + '</span><strong class="num">' + (l.length - done) + '</strong><small>مهمة مفتوحة</small><span class="bar big"><i style="width:' + p + '%"></i></span><small>خلص <bdi class="num">' + done + '</bdi> من <bdi class="num">' + l.length + '</bdi></small></button>'; }).join('') + '</section>';
+      var list = d.inhouse.filter(function (r) { return (!f.company || r.company === f.company) && (!f.group || r.group === f.group) && (f.done || r.status !== 'Done'); }).sort(function (a, b) { return (a.status === 'Done') - (b.status === 'Done') || (a.due < b.due ? -1 : 1); });
+      return out + '<section class="panel"><div class="phead"><h2>المهام</h2><div class="filters flat"><select data-ch="hcompany" aria-label="الشركة">' + opts(cos, f.company, 'كل الشركات') + '</select>' + (lead() ? '<select data-ch="hgroup" aria-label="القسم">' + opts(Object.keys(names), f.group, 'كل الأقسام', names) + '</select>' : '') + '<label class="check"><input type="checkbox" data-ch="hdone"' + (f.done ? ' checked' : '') + '> اعرض اللي خلص</label></div></div>' + (list.length ? '<div class="scroll"><table><thead><tr><th>المهمة</th><th>الشركة</th><th>القسم</th><th>المسؤول</th><th>الأولوية</th><th>الحالة</th><th>الميعاد</th></tr></thead><tbody>' + list.map(function (r) {
+        return '<tr data-act="ih" data-id="' + h(r.id) + '" tabindex="0"><td class="wrap"><b>' + h(r.title) + '</b><small>' + h(r.id) + '</small></td><td><bdi>' + h(r.company) + '</bdi></td><td>' + (names[r.group] || '') + '</td><td>' + (h(r.assignee) || '<span class="nil">مش متوزعة</span>') + '</td><td>' + tr(r.priority) + '</td><td>' + dot(r.status) + '</td><td>' + dt(r.due) + (ihLate(r) ? '<small class="late">متأخر</small>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>' : empty(d.inhouse.length ? 'مفيش مهام بالفلتر ده.' : 'لسه مفيش مهام إن هاوس.')) + '</section>';
     },
     settings: function () {
       var s = S.data.settings;
       function n(k, w) { return '<input type="number" min="0" max="365" data-k="' + k + '" value="' + s[k] + '"' + (w ? ' class="w"' : '') + ' aria-label="' + h(k) + '">'; }
-      return head('إعدادات KPI', '<button class="btn" data-act="savesettings">حفظ</button>') + '<section class="panel"><h2>قواعد الحساب</h2><div class="rules"><label>أيام السماح بعد نهاية الباقة قبل ما تتحسب «مجددش»' + n('graceDays') + '</label><label>العميل متابَع لو آخر متابعة خلال (يوم)' + n('followDays') + '</label><label>أقصى مدة لتسليم العميل للتيك (يوم)' + n('handoverDays') + '</label><label>أقل تغطية بيانات علشان النتيجة تظهر (%)' + n('minCoverage') + '</label><label>التجديد يتحسب بعد التحصيل بس <select data-k="requireCollected">' + opts([1, 0], s.requireCollected, undefined, { 1: 'أيوه', 0: 'لا' }) + '</select></label></div></section>' +
+      return head('الإعدادات', '<button class="btn" data-act="savesettings">حفظ</button>') + '<section class="panel"><h2>أيام الشغل</h2><p>أيام الإجازة الأسبوعية مبتتحسبش في الغياب والريموت.</p><div class="rules">' + (s.offFri === undefined ? '' : [['offFri', 'الجمعة'], ['offSat', 'السبت']].map(function (x) { return '<label>' + x[1] + '<select data-k="' + x[0] + '">' + opts([1, 0], s[x[0]], undefined, { 1: 'إجازة', 0: 'يوم شغل' }) + '</select></label>'; }).join('')) + '</div></section><section class="panel"><h2>قواعد حساب الـ KPI</h2><div class="rules"><label>أيام السماح بعد نهاية الباقة قبل ما تتحسب «مجددش»' + n('graceDays') + '</label><label>العميل متابَع لو آخر متابعة خلال (يوم)' + n('followDays') + '</label><label>أقصى مدة لتسليم العميل للتيك (يوم)' + n('handoverDays') + '</label><label>أقل تغطية بيانات علشان النتيجة تظهر (%)' + n('minCoverage') + '</label><label>التجديد يتحسب بعد التحصيل بس <select data-k="requireCollected">' + opts([1, 0], s.requireCollected, undefined, { 1: 'أيوه', 0: 'لا' }) + '</select></label></div></section>' +
         '<section class="panel"><h2>التارجت والأوزان</h2><p>مجموع أوزان كل وظيفة لازم يكون 100. تحقيق التارجت بالظبط بيدي 80 درجة من 100. الأوزان الحالية اقتراح مبدئي لحد ما تعتمدها.</p><div class="scroll"><table class="weights"><thead><tr><th></th>' + Core.KEYS.map(function (k) { return '<th>' + Core.KPIS[k] + '</th>'; }).join('') + '<th>المجموع</th></tr></thead><tbody><tr class="target"><th>التارجت %</th>' + Core.KEYS.map(function (k) { return '<td>' + n('target.' + k) + '</td>'; }).join('') + '<td></td></tr>' + Core.DEPTS.map(function (d) { return '<tr data-w="' + d + '"><th>' + h(Core.FIELD[d].label) + '</th>' + Core.KEYS.map(function (k) { return '<td>' + n('w.' + d + '.' + k, 1) + '</td>'; }).join('') + '<td class="num total">' + Core.KEYS.reduce(function (a, k) { return a + s['w.' + d + '.' + k]; }, 0) + '</td></tr>'; }).join('') + '</tbody></table></div></section>';
     }
   };
   /* ---------- dashboard panels ---------- */
   function atRisk(c) { return c.health === 'At Risk' || c.health === 'Critical'; }
   var MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+  var WD = ['أحد', 'اتنين', 'تلات', 'أربع', 'خميس', 'جمعة', 'سبت'];
+  function num(v) { return String(Math.round(v * 10) / 10); }
+  function attLine(r) { return tr(r.type) + (r.t1 ? ' من ' + r.t1 + (r.t2 ? ' لـ ' + r.t2 : '') : '') + (r.reason ? ': ' + r.reason : ''); }
+  function clientsCard(live) {
+    var by = {}, d = S.data; live.forEach(function (c) { var k = c.company || ''; (by[k] = by[k] || []).push(c); });
+    var ks = Object.keys(by).sort(function (a, b) { return !a - !b || by[b].length - by[a].length; }), act = live.filter(function (c) { return c.pkg === 'Active'; }).length;
+    return '<section class="panel s4 lead"><span class="lab">العملاء الحاليين</span><strong class="huge num">' + live.length + '</strong><p class="chipline">' + tag(act + ' باقة سارية', 'ok') + '</p>' +
+      '<div class="two">' + (can('clients') && account() ? '<button class="btn ink" data-act="newclient">' + ico('plus') + 'عميل جديد</button>' : '<button class="btn ink" data-act="go" data-v="clients">كل العملاء</button>') + (can('requests') ? '<button class="btn soft" data-act="newreq">' + ico('message-square-text') + 'طلب جديد</button>' : '') + '</div>' +
+      '<div class="inset"><p class="inhead"><b>الشركات</b><span>' + ks.filter(String).length + ' شركة</span></p><div class="wallets">' + (ks.map(function (k) { var due = by[k].filter(function (c) { return c.end && left(c) <= 30; }).length; return '<button data-act="company" data-v="' + h(k) + '"><b><bdi>' + (h(k) || 'غير محدد') + '</bdi></b><strong class="num">' + by[k].length + '</strong><small class="' + (due ? 'w' : 'g') + '">' + (due ? due + ' محتاج تجديد' : 'مفيش تجديد قريب') + '</small></button>'; }).join('') || '<p class="nil">لسه مفيش عملاء</p>') + '</div></div></section>';
+  }
+  function tilesCard(live, rate, target, seeC, seeR, seeQ) {
+    var d = S.data, day = d.attendance.filter(function (r) { return !r.issue && r.from <= d.today && r.to >= d.today && r.type !== 'Permit'; }), t = [];
+    function add(v, label, n, icon, sub, filter) { t.push('<button data-act="' + (filter || 'go') + '" data-v="' + v + '"><span class="th"><span>' + label + '</span><i class="ic">' + ico(icon) + '</i></span><strong class="num">' + n + '</strong><small>' + sub + '</small></button>'); }
+    if (can('kpi', 1)) add('kpi', free() ? 'نسبة تجديد الشركة' : 'نسبة التجديد بتاعتك', rate === undefined ? '…' : rate === null ? '—' : pct(rate), 'repeat', '<span class="chip">التارجت ' + pct(target) + '</span> ' + PER[S.per]);
+    if (seeR) { var due = dueList(), gone = due.filter(function (c) { return left(c) < 0; }).length; add('renewals', 'باقات محتاجة تجديد', due.length, 'hourglass', gone ? tag(gone + ' خلصت', 'bad') : 'خلال 30 يوم'); }
+    if (seeQ) { var late = d.requests.filter(isLate).length; add('requests', 'طلبات متأخرة', late, 'clock', 'من ' + d.requests.filter(isOpen).length + ' مفتوح'); }
+    if (seeC) { var risk = live.filter(atRisk), crit = risk.filter(function (c) { return c.health === 'Critical'; }).length; add('', 'حسابات في خطر', risk.length, 'triangle-alert', crit ? tag(crit + ' حرج', 'bad') : 'صحة الحساب', 'risk'); }
+    if (t.length < 4 && can('attendance', 1)) add('attendance', 'غياب وريموت النهارده', day.length, 'user-x', dt(d.today));
+    if (t.length < 4 && can('inhouse', 1)) add('inhouse', 'مهام إن هاوس مفتوحة', d.inhouse.filter(function (r) { return r.status !== 'Done'; }).length, 'building-2', d.inhouse.filter(ihLate).length + ' متأخر');
+    if (t.length < 2) return ''; // the section's own card already says it
+    return '<section class="panel s4 tiles">' + t.slice(0, 4).join('') + '</section>';
+  }
+  function targetCard(rate, target) {
+    var p = rate === null || rate === undefined ? 0 : Math.min(100, rate / target * 100);
+    return '<section class="panel"><div class="phead"><h2>الوصول لتارجت التجديد</h2><b class="num nil">' + (rate === null || rate === undefined ? '—' : Math.round(p) + '%') + '</b></div><span class="bar big"><i style="width:' + p + '%"></i></span><p class="ends"><span>' + (rate === undefined ? 'بيحسب…' : rate === null ? 'مفيش باقات اتحسمت في الفترة' : '<b>' + pct(rate) + '</b> من الباقات اتجددت') + '</span><b>' + pct(target) + '</b></p></section>';
+  }
+  function todayCard() {
+    var d = S.data, l = d.attendance.filter(function (r) { return !r.issue && r.from <= d.today && r.to >= d.today; }), edit = can('attendance') && lead() && d.ready;
+    return '<section class="panel"><div class="phead"><h2>' + (lead() ? 'الفريق النهارده' : 'حضورك النهارده') + '</h2>' + (edit ? '<button class="btn soft small" data-act="newatt">' + ico('plus') + 'تسجيل</button>' : '') + '</div><div class="wallets three">' + ['Absence', 'Remote', 'Permit'].map(function (t) { return '<button data-act="go" data-v="attendance"><b><i class="k ' + TONE[t] + '"></i>' + tr(t) + '</b><strong class="num">' + l.filter(function (r) { return r.type === t; }).length + '</strong></button>'; }).join('') + '</div>' +
+      (l.length ? '<ul class="gaps">' + l.slice(0, 5).map(function (r) { return '<li>' + dot(r.type, '', r.person) + '<small>' + h(attLine(r)) + '</small></li>'; }).join('') + (l.length > 5 ? '<li><button class="link" data-act="go" data-v="attendance">و' + (l.length - 5) + ' كمان</button></li>' : '') + '</ul>' : '<p class="note">مفيش غياب ولا أذونات ولا ريموت النهارده.</p>') + '</section>';
+  }
+  function actions() { // what needs a decision now, the most overdue first
+    var d = S.data, x = [];
+    if (can('renewals', 1)) dueList().forEach(function (c) { x.push({ act: can('clients', 1) ? 'client' : '', id: c.id, ic: 'repeat', t: 'تجديد ' + (c.brand || c.name), who: c.am, s: c.pkg, at: c.end }); });
+    d.requests.filter(isLate).forEach(function (r) { x.push({ act: 'request', id: r.id, ic: 'message-square-text', t: r.title, sub: r.brand, who: r.assignee || r.leader, s: 'late', at: r.due }); });
+    d.inhouse.filter(ihLate).forEach(function (r) { x.push({ act: 'ih', id: r.id, ic: 'building-2', t: r.title, sub: 'إن هاوس · ' + r.company, who: r.assignee, s: 'late', at: r.due }); });
+    return x.sort(function (a, b) { return a.at < b.at ? -1 : 1; });
+  }
+  function actionRows(x) {
+    return '<div class="scroll boxed"><table><thead><tr><th>المطلوب</th><th>المسؤول</th><th>الحالة</th><th>الميعاد</th></tr></thead><tbody>' + x.map(function (r) { return '<tr' + (r.act ? ' data-act="' + r.act + '" data-id="' + h(r.id) + '" tabindex="0"' : '') + '><td><span class="item"><i class="ic ' + (r.ic === 'repeat' ? 'rose' : r.ic === 'building-2' ? 'blue' : 'amber') + '">' + ico(r.ic) + '</i><span><b>' + h(r.t) + '</b>' + (r.sub ? '<small>' + h(r.sub) + '</small>' : '') + '</span></span></td><td>' + (h(r.who) || '<span class="nil">مش متوزع</span>') + '</td><td>' + (r.s === 'late' ? dot('', 'bad', 'متأخر') : dot(r.s)) + '</td><td>' + dt(r.at) + '<small>' + days(Core.diffDays(r.at, S.data.today)) + '</small></td></tr>'; }).join('') + '</tbody></table></div>';
+  }
+  function actionCard(cls) {
+    var x = actions();
+    return '<section class="panel ' + cls + '"><div class="phead"><h2>محتاج تصرف دلوقتي</h2>' + (x.length > 7 ? '<button class="btn soft small" data-act="bell">كل الـ ' + x.length + '</button>' : '') + '</div>' + (x.length ? actionRows(x.slice(0, 7)) : empty('مفيش تجديدات قريبة ولا حاجة متأخرة.')) + '</section>';
+  }
   function trend() { // package results of the last six months, for the clients this person can see
     var m0 = S.data.today.slice(0, 7) + '-01', list = [5, 4, 3, 2, 1, 0].map(function (n) {
       var a = Core.addMonths(m0, -n), t = Core.tally(Core.renewalItems(S.data, S.data.settings, a, Core.addDays(Core.addMonths(a, 1), -1), S.data.today)); t.name = MONTHS[+a.slice(5, 7) - 1]; t.off = t.lost + t.overdue; return t;
     }), max = Math.max.apply(null, list.map(function (t) { return t.base; }));
-    return '<section class="panel ' + (!admin() && Core.isLead(S.data.me.dept) ? 's12' : 's7') + '"><div class="phead"><h2>التجديدات آخر 6 شهور</h2><div class="legend"><span><i></i>اتجدد</span><span><i class="l"></i>مجددش</span></div></div>' + (max ? '<div class="cols">' + list.map(function (t) {
+    return '<section class="panel s4"><h2>التجديدات</h2><p class="dim">نتيجة الباقات آخر 6 شهور</p><div class="inset chart"><div class="legend"><span><i></i>اتجدد</span><span><i class="l"></i>مجددش</span></div>' + (max ? '<div class="cols">' + list.map(function (t) {
       function seg(n, c) { return n ? '<i' + c + ' style="height:' + n / max * 100 + '%"></i>' : ''; }
       return '<div class="col" tabindex="0" data-tip="' + t.name + '\nاتجدد: ' + t.renewed + '\nمجددش: ' + t.lost + '\nخلص من غير قرار: ' + t.overdue + (t.uncollected ? '\nمستني التحصيل: ' + t.uncollected : '') + '"><b>' + (t.rate === null ? '' : pct(Math.round(t.rate))) + '</b><div class="plot">' + seg(t.renewed, '') + seg(t.off, ' class="l"') + '</div><footer>' + t.name + '<br>' + (t.base ? '<bdi class="num">' + t.renewed + '</bdi> من <bdi class="num">' + t.base + '</bdi>' : '—') + '</footer></div>';
-    }).join('') + '</div>' : empty('الرسم هيظهر أول ما تتسجل تجديدات أو تخلص باقات.')) + '</section>';
+    }).join('') + '</div>' : empty('الرسم هيظهر أول ما تتسجل تجديدات أو تخلص باقات.')) + '</div></section>';
   }
   function byDept(k, target) {
-    if (!admin()) return '';
-    return '<section class="panel s5"><h2>نسبة التجديد حسب القسم</h2>' + (k ? Object.keys(Core.GROUPS).map(function (g) {
+    if (!free()) return '';
+    return '<section class="panel s4"><h2>نسبة التجديد حسب القسم</h2>' + (k ? Object.keys(Core.GROUPS).map(function (g) {
       var a = k.rows.filter(function (r) { return r.dept === Core.GROUPS[g].member; }).reduce(function (a, r) { return [a[0] + r.parts.renewal.ok, a[1] + r.parts.renewal.n]; }, [0, 0]);
-      return '<div class="line"><span>' + Core.GROUPS[g].label + '</span>' + bar(a[1] ? a[0] / a[1] * 100 : null, target) + '</div>'; }).join('') + '<p class="note">العلامة الحمرا هي التارجت. عميل ملوش حد من القسم مبيتحسبش عليه.</p>' : empty('بيحسب…')) + '</section>';
+      return '<div class="line"><span>' + Core.GROUPS[g].label + '</span>' + bar(a[1] ? a[0] / a[1] * 100 : null, target) + '</div>'; }).join('') + '<p class="note">العلامة على الخط هي التارجت. عميل ملوش حد من القسم مبيتحسبش عليه.</p>' : empty('بيحسب…')) + '</section>';
   }
   function workload(live) { // same idea as the workload tables in the sheet's Dashboard tab
-    if (!admin() && !Core.isLead(S.data.me.dept)) return '';
+    if (!lead()) return '';
     var ds = Core.DEPTS.filter(function (d) { return S.data.people[d].length && live.some(function (c) { return c[d]; }); }); if (!ds.length) return '';
-    if (ds.indexOf(S.wd) < 0) { var own = admin() ? 'am' : Core.GROUPS[Core.groupOf(S.data.me.dept)].member; S.wd = ds.indexOf(own) >= 0 ? own : ds[0]; }
+    if (ds.indexOf(S.wd) < 0) { var own = free() ? 'am' : Core.GROUPS[Core.groupOf(S.data.me.dept)].member; S.wd = ds.indexOf(own) >= 0 ? own : ds[0]; }
     var names = {}, rows; ds.forEach(function (d) { names[d] = Core.FIELD[d].label; });
-    rows = S.data.people[S.wd].map(function (p) { var l = live.filter(function (c) { return c[S.wd] === p; }), g = Core.groupOf(S.wd); return { p: p, n: l.length, risk: l.filter(atRisk).length, due: l.filter(function (c) { return c.end && left(c) <= 30; }).length, late: S.data.requests.filter(function (r) { return isLate(r) && r.group === g && (Core.isLead(S.wd) ? r.leader === p : r.assignee === p); }).length }; }).filter(function (r) { return admin() || r.n; }).sort(function (a, b) { return b.n - a.n; });
+    rows = S.data.people[S.wd].map(function (p) { var l = live.filter(function (c) { return c[S.wd] === p; }), g = Core.groupOf(S.wd); return { p: p, n: l.length, risk: l.filter(atRisk).length, due: l.filter(function (c) { return c.end && left(c) <= 30; }).length, late: S.data.requests.filter(function (r) { return isLate(r) && r.group === g && (Core.isLead(S.wd) ? r.leader === p : r.assignee === p); }).length }; }).filter(function (r) { return free() || r.n; }).sort(function (a, b) { return b.n - a.n; });
     var max = Math.max.apply(null, rows.map(function (r) { return r.n; }).concat(1));
-    return '<section class="panel s7"><div class="phead"><h2>حمل الشغل على الفريق</h2><select data-ch="wd" aria-label="الوظيفة">' + opts(ds, S.wd, undefined, names) + '</select></div><div class="scroll"><table><thead><tr><th>الشخص</th><th>العملاء</th><th>تجديد قريب</th><th>في خطر</th><th>طلبات متأخرة</th></tr></thead><tbody>' + rows.map(function (r) {
+    return '<section class="panel s8"><div class="phead"><h2>حمل الشغل على الفريق</h2><select data-ch="wd" aria-label="الوظيفة">' + opts(ds, S.wd, undefined, names) + '</select></div><div class="scroll"><table><thead><tr><th>الشخص</th><th>العملاء</th><th>تجديد قريب</th><th>في خطر</th><th>طلبات متأخرة</th></tr></thead><tbody>' + rows.map(function (r) {
       return '<tr data-tip="' + h(r.p) + ': ' + r.n + ' عميل"><td>' + h(r.p) + '</td><td style="width:42%"><span class="barrow" style="grid-template-columns:24px 1fr"><bdi class="num">' + r.n + '</bdi><span class="bar"><i style="width:' + r.n / max * 100 + '%"></i></span></span></td><td class="num">' + r.due + '</td><td class="num">' + r.risk + '</td><td class="num">' + r.late + '</td></tr>'; }).join('') + '</tbody></table></div></section>';
   }
   function mix(live) {
@@ -210,18 +323,18 @@
       var ks = Object.keys(n).sort(function (a, b) { return !a - !b || (order ? order.indexOf(a) - order.indexOf(b) : n[b] - n[a]); });
       return '<div><h3>' + t + '</h3>' + ks.map(function (v) { return '<div class="mrow" data-tip="' + h(v ? tr(v) : 'غير محدد') + ': ' + n[v] + ' من ' + live.length + ' عميل"><span>' + (v ? h(tr(v)) : '<span class="nil">غير محدد</span>') + '</span><span class="bar"><i style="width:' + n[v] / live.length * 100 + '%"></i></span><span class="num">' + n[v] + '</span></div>'; }).join('') + '</div>';
     }
-    return '<section class="panel s5"><h2>توزيع العملاء</h2>' + (live.length ? '<div class="mix">' + part('حالة الباقة', 'pkg', ['Active', 'Renewal Due', 'Expired']) + part('صحة الحساب', 'health', ['Good', 'At Risk', 'Critical']) + part('الشركة', 'company') + part('التصنيف', 'category') + '</div>' : empty('لسه مفيش عملاء.')) + '</section>';
+    return '<section class="panel s6"><h2>توزيع العملاء</h2>' + (live.length ? '<div class="mix">' + part('حالة الباقة', 'pkg', ['Active', 'Renewal Due', 'Expired']) + part('صحة الحساب', 'health', ['Good', 'At Risk', 'Critical']) + part('الشركة', 'company') + part('التصنيف', 'category') + '</div>' : empty('لسه مفيش عملاء.')) + '</section>';
   }
   function reqStats() {
-    var R = S.data.requests; if (!R.length) return '<section class="panel"><h2>الطلبات حسب القسم</h2>' + empty('لسه مفيش طلبات بين الأكونت والتيك.') + '</section>';
-    return '<section class="panel"><h2>الطلبات حسب القسم</h2><div class="scroll"><table><thead><tr><th>القسم</th><th>مفتوح</th><th>متأخر</th><th>مستني القبول</th><th>في الميعاد</th></tr></thead><tbody>' + Object.keys(Core.GROUPS).map(function (g) {
+    var R = S.data.requests; if (!R.length) return '<section class="panel s6"><h2>الطلبات حسب القسم</h2>' + empty('لسه مفيش طلبات بين الأكونت والتيك.') + '</section>';
+    return '<section class="panel s6"><h2>الطلبات حسب القسم</h2><div class="scroll"><table><thead><tr><th>القسم</th><th>مفتوح</th><th>متأخر</th><th>مستني القبول</th><th>في الميعاد</th></tr></thead><tbody>' + Object.keys(Core.GROUPS).map(function (g) {
       var l = R.filter(function (r) { return r.group === g; }), p = period(S.per), due = l.filter(function (r) { return r.status !== 'Cancelled' && r.due >= p[0] && r.due <= p[1] && (r.delivered || r.due < S.data.today); }), ok = due.filter(function (r) { return r.delivered && r.delivered.slice(0, 10) <= r.due; }).length, lt = l.filter(isLate).length;
       return '<tr><td>' + Core.GROUPS[g].label + '</td><td class="num">' + l.filter(isOpen).length + '</td><td>' + (lt ? tag(String(lt), 'bad') : '<span class="num">0</span>') + '</td><td class="num">' + l.filter(function (r) { return r.status === 'Delivered'; }).length + '</td><td>' + pct(due.length ? ok / due.length * 100 : null) + '</td></tr>'; }).join('') + '</tbody></table></div></section>';
   }
   function top(k) {
-    if (!admin() && !Core.isLead(S.data.me.dept)) return '';
+    if (!lead()) return '';
     var l = k ? k.rows.filter(function (r) { return r.score !== null && !Core.isLead(r.dept); }).sort(function (a, b) { return b.score - a.score; }).slice(0, 5) : [];
-    return '<section class="panel"><h2>أعلى 5 نتايج KPI · ' + PER[S.per] + '</h2>' + (l.length ? '<ul class="todo">' + l.map(function (r) { return '<li data-act="person" data-d="' + r.dept + '" data-p="' + h(r.person) + '" tabindex="0"><b>' + h(r.person) + '</b><span>' + h(Core.FIELD[r.dept].label) + ' · تجديد ' + pct(r.parts.renewal.value) + '</span><strong class="num tag ' + (r.score >= 70 ? 'ok' : r.score >= 60 ? 'warn' : 'bad') + '">' + Math.round(r.score) + '</strong></li>'; }).join('') + '</ul>' : empty(k ? 'النتايج هتظهر لما يبقى فيه بيانات كفاية عن الفريق.' : 'بيحسب…')) + '</section>';
+    return '<section class="panel s6"><h2>أعلى 5 نتايج KPI · ' + PER[S.per] + '</h2>' + (l.length ? '<ul class="todo">' + l.map(function (r) { return '<li data-act="person" data-d="' + r.dept + '" data-p="' + h(r.person) + '" tabindex="0"><b>' + h(r.person) + '</b><span>' + h(Core.FIELD[r.dept].label) + ' · تجديد ' + pct(r.parts.renewal.value) + '</span><strong class="num tag ' + (r.score >= 70 ? 'ok' : r.score >= 60 ? 'warn' : 'bad') + '">' + Math.round(r.score) + '</strong></li>'; }).join('') + '</ul>' : empty(k ? 'النتايج هتظهر لما يبقى فيه بيانات كفاية عن الفريق.' : 'بيحسب…')) + '</section>';
   }
   function quality() { // gaps in the sheet that would make the numbers wrong
     if (!account()) return '';
@@ -233,7 +346,7 @@
     [['media', 'Media'], ['social', 'Social'], ['seo', 'SEO']].forEach(function (g) { add('عميل خدمته فيها ' + Core.GROUPS[g[0]].label + ' ومش متوزع', L.filter(function (c) { return (c.scope === 'Full Service' || c.scope.indexOf(g[1]) >= 0) && !c[Core.GROUPS[g[0]].member]; })); });
     add('عميل من غير خدمات محددة', L.filter(function (c) { return !c.scope; }));
     if (dup) x.push('<li><b class="num">' + dup + '</b> كود عميل متكرر في الشيت، صلّحه علشان التعديل ميروحش للصف الغلط</li>');
-    return '<section class="panel"><h2>بيانات ناقصة في الشيت</h2>' + (x.length ? '<ul class="gaps">' + x.join('') + '</ul>' : empty('البيانات الأساسية كاملة.')) + '</section>';
+    return '<section class="panel s6"><h2>بيانات ناقصة في الشيت</h2>' + (x.length ? '<ul class="gaps">' + x.join('') + '</ul>' : empty('البيانات الأساسية كاملة.')) + '</section>';
   }
 
   /* ---------- dialogs ---------- */
@@ -248,31 +361,31 @@
   function showClient(id) {
     var c = client(id); if (!c) return toast('العميل مش في نطاق صلاحيتك', true);
     var rq = S.data.requests.filter(function (r) { return r.clientId === id && isOpen(r); });
-    open('<h2>' + h(c.brand || c.name) + '</h2><p class="sub">' + h(c.id) + ' · ' + h(c.name) + ' ' + tag(c.status) + ' ' + (c.pkg ? tag(c.pkg) : '') + '</p><div class="actions">' + (account() && c.end && c.status !== 'Churned' ? '<button class="btn" data-act="renew" data-id="' + h(id) + '">سجّل قرار التجديد</button>' : '') + '<button class="btn ghost" data-act="newreq" data-id="' + h(id) + '">طلب جديد</button>' + (c.can.length ? '<button class="btn ghost" data-act="editclient" data-id="' + h(id) + '">تعديل</button>' : '') + (url(c.link) ? '<a class="btn ghost" target="_blank" rel="noopener noreferrer" href="' + h(url(c.link)) + '">المتجر</a>' : '') + (url(c.drive) ? '<a class="btn ghost" target="_blank" rel="noopener noreferrer" href="' + h(url(c.drive)) + '">الدرايف</a>' : '') + '</div><dl>' +
+    open('<h2>' + h(c.brand || c.name) + '</h2><p class="sub">' + h(c.id) + ' · ' + h(c.name) + ' ' + tag(c.status) + ' ' + (c.pkg ? tag(c.pkg) : '') + '</p><div class="actions">' + (can('renewals') && account() && c.act !== false && c.end && c.status !== 'Churned' ? '<button class="btn" data-act="renew" data-id="' + h(id) + '">سجّل قرار التجديد</button>' : '') + (can('requests') && c.act !== false ? '<button class="btn ghost" data-act="newreq" data-id="' + h(id) + '">طلب جديد</button>' : '') + (c.can.length ? '<button class="btn ghost" data-act="editclient" data-id="' + h(id) + '">تعديل</button>' : '') + (url(c.link) ? '<a class="btn ghost" target="_blank" rel="noopener noreferrer" href="' + h(url(c.link)) + '">المتجر</a>' : '') + (url(c.drive) ? '<a class="btn ghost" target="_blank" rel="noopener noreferrer" href="' + h(url(c.drive)) + '">الدرايف</a>' : '') + '</div><dl>' +
       Core.F.filter(function (f) { return ['id', 'name', 'brand', 'link', 'drive', 'status'].indexOf(f.key) < 0 && c[f.key]; }).map(function (f) { return '<div' + (f.type === 'long' ? ' class="wide"' : '') + '><dt>' + h(f.label) + '</dt><dd>' + (f.type === 'date' ? dt(c[f.key]) : h(tr(c[f.key]))) + '</dd></div>'; }).join('') + '</dl>' +
       (rq.length ? '<h3>طلبات مفتوحة</h3><ul class="todo">' + rq.map(function (r) { return '<li data-act="request" data-id="' + h(r.id) + '" tabindex="0"><b>' + h(r.title) + '</b><span>' + dt(r.due) + '</span>' + tag(r.status) + '</li>'; }).join('') + '</ul>' : '') +
-      '<form data-form="follow" data-id="' + h(id) + '" class="row"><input name="note" placeholder="سجّل متابعة: اتكلمت مع العميل في إيه؟" required maxlength="1000"><button class="btn ghost">سجّل</button></form>' + feed(id), 'drawer');
+      (can('clients') && c.act !== false ? '<form data-form="follow" data-id="' + h(id) + '" class="row"><input name="note" placeholder="سجّل متابعة: اتكلمت مع العميل في إيه؟" required maxlength="1000"><button class="btn ghost">سجّل</button></form>' : '') + feed(id), 'drawer');
   }
   function clientForm(id) {
-    var c = id ? client(id) : {}, can = id ? c.can : Core.F.map(function (f) { return f.key; }).filter(function (k) { return ['id', 'end', 'updated'].indexOf(k) < 0 && (admin() || k !== S.data.me.dept); });
+    var c = id ? client(id) : {}, can = id ? c.can : Core.F.map(function (f) { return f.key; }).filter(function (k) { return ['id', 'end', 'updated'].indexOf(k) < 0 && (free() || k !== S.data.me.dept); });
     open('<h2>' + (id ? 'تعديل ' + h(c.brand || c.name) : 'عميل جديد') + '</h2><form data-form="client" data-id="' + h(id || '') + '"><div class="grid">' + Core.F.filter(function (f) { return can.indexOf(f.key) >= 0; }).map(function (f) { return field(f, c[f.key]); }).join('') + '</div><button class="btn">حفظ في الشيت</button></form>', 'drawer');
   }
   function renewForm(id) {
-    var c = client(id), sure = admin() || S.data.me.dept === 'amtl';
+    var c = client(id), sure = free() || S.data.me.dept === 'amtl';
     open('<h2>قرار تجديد ' + h(c.brand || c.name) + '</h2><p class="sub">الباقة الحالية بتخلص ' + dt(c.end) + '</p><form data-form="renew" data-id="' + h(id) + '"><div class="seg">' + [['Renewal', 'تجديد'], ['Extension', 'تمديد'], ['Lost', 'مجددش']].map(function (x, i) { return '<label><input type="radio" name="type" value="' + x[0] + '"' + (i ? '' : ' checked') + '><span>' + x[1] + '</span></label>'; }).join('') + '</div><div class="grid only-renew"><label>المدة الجديدة (شهور)<select name="duration">' + opts(S.data.options.duration || [], c.duration, '') + '</select></label><label>بداية الباقة الجديدة<input type="date" name="start" value="' + h(c.end) + '"></label>' + (sure ? '<label class="check wide"><input type="checkbox" name="collected"> الدفعة اتحصّلت</label>' : '<p class="note wide">تأكيد التحصيل بيتعمل من التيم ليدر أو الإدارة.</p>') + '</div><label>السبب / ملاحظات<input name="reason" maxlength="500"></label><button class="btn">حفظ</button></form>');
   }
   function reqForm(id) {
-    var g = Object.keys(Core.GROUPS).filter(function (x) { return admin() || x !== group(); }), first = g[0], names = {}; g.forEach(function (x) { names[x] = Core.GROUPS[x].label; });
-    var cl = S.data.clients.filter(function (c) { return c.status !== 'Churned'; });
+    var g = Object.keys(Core.GROUPS).filter(function (x) { return free() || x !== group(); }), first = g[0], names = {}; g.forEach(function (x) { names[x] = Core.GROUPS[x].label; });
+    var cl = S.data.clients.filter(function (c) { return c.status !== 'Churned' && c.act !== false; });
     if (!cl.length) return toast('مفيش عملاء متاحين ليك تعمل عليهم طلب', true);
     open('<h2>طلب جديد</h2><form data-form="req"><div class="grid"><label class="wide">العميل<select name="clientId" required>' + '<option value=""></option>' + cl.map(function (c) { return '<option value="' + h(c.id) + '"' + (c.id === id ? ' selected' : '') + '>' + h(c.brand || c.name) + '</option>'; }).join('') + '</select></label><label>القسم المطلوب منه<select name="group" data-ch="reqgroup">' + opts(g, first, undefined, names) + '</select></label><label>نوع الطلب<select name="type">' + opts(TYPES[first]) + '</select></label><label class="wide">العنوان<input name="title" required maxlength="160"></label><label class="wide">التفاصيل<textarea name="details" rows="4" maxlength="3000"></textarea></label><label>ميعاد التسليم<input type="date" name="due" required min="' + S.data.today + '" value="' + Core.addDays(S.data.today, 2) + '"></label><label>الأولوية<select name="priority">' + opts(['High', 'Medium', 'Low'], 'Medium') + '</select></label></div><p class="note">بيروح تلقائي للشخص المسؤول عن العميل في القسم ده.</p><button class="btn">ابعت الطلب</button></form>');
   }
   function showReq(id) {
     var r = S.data.requests.filter(function (x) { return x.id === id; })[0]; if (!r) return;
-    var flow = Api.FLOW[r.status].filter(function (s) { return s === 'In Progress' || s === 'Delivered' ? r.doer : r.asker; }), L = { 'In Progress': 'ابدأ الشغل', Delivered: 'سلّمت الطلب', Accepted: 'اقبل التسليم', Revision: 'اطلب تعديل', Cancelled: 'إلغاء الطلب' }, lead = admin() || (r.doer && Core.isLead(S.data.me.dept));
+    var flow = Api.FLOW[r.status].filter(function (s) { return s === 'In Progress' || s === 'Delivered' ? r.doer : r.asker; }), L = { 'In Progress': 'ابدأ الشغل', Delivered: 'سلّمت الطلب', Accepted: 'اقبل التسليم', Revision: 'اطلب تعديل', Cancelled: 'إلغاء الطلب' }, boss = admin() || (r.doer && Core.isLead(S.data.me.dept));
     open('<h2>' + h(r.title) + '</h2><p class="sub">' + h(r.id) + ' · ' + h(r.brand) + ' ' + tag(r.status) + (isLate(r) ? ' ' + tag('متأخر', 'bad') : '') + '</p><dl><div><dt>القسم</dt><dd>' + Core.GROUPS[r.group].label + '</dd></div><div><dt>المسؤول</dt><dd>' + h(r.assignee || r.leader) + '</dd></div><div><dt>صاحب الطلب</dt><dd>' + h(r.byName) + '</dd></div><div><dt>ميعاد التسليم</dt><dd>' + dt(r.due) + '</dd></div>' + (r.delivered ? '<div><dt>أول تسليم</dt><dd>' + dt(r.delivered) + '</dd></div>' : '') + (+r.revisions ? '<div><dt>مرات التعديل</dt><dd class="num">' + h(r.revisions) + '</dd></div>' : '') + (r.type ? '<div><dt>النوع</dt><dd>' + h(r.type) + '</dd></div>' : '') + (url(r.link) ? '<div><dt>التسليم</dt><dd><a target="_blank" rel="noopener noreferrer" href="' + h(r.link) + '">افتح اللينك</a></dd></div>' : '') + (r.details ? '<div class="wide"><dt>التفاصيل</dt><dd class="pre">' + h(r.details) + '</dd></div>' : '') + '</dl>' +
-      '<form data-form="move" data-id="' + h(id) + '"><label>تعليق أو التعديل المطلوب<textarea name="note" rows="2" maxlength="1000"></textarea></label>' + (flow.indexOf('Delivered') >= 0 ? '<label>لينك التسليم (اختياري)<input name="link" dir="ltr"></label>' : '') + '<div class="actions">' + flow.map(function (s) { return '<button class="btn' + (s === 'Revision' || s === 'Cancelled' ? ' ghost' : '') + '" value="' + s + '">' + L[s] + '</button>'; }).join('') + '<button class="btn ghost" value="">تعليق بس</button></div></form>' +
-      (lead && isOpen(r) ? '<form data-form="assign" data-id="' + h(id) + '" class="row"><select name="assignee" aria-label="المسؤول">' + opts(S.data.people[Core.GROUPS[r.group].member], r.assignee, 'اختار المسؤول') + '</select><button class="btn ghost">غيّر المسؤول</button></form>' : '') + (r.asker && isOpen(r) && !r.delivered ? '<form data-form="due" data-id="' + h(id) + '" class="row"><input type="date" name="due" aria-label="ميعاد التسليم" value="' + h(r.due) + '" required><button class="btn ghost">غيّر الميعاد</button></form>' : '') + feed(id), 'drawer');
+      (!can('requests') ? '' : '<form data-form="move" data-id="' + h(id) + '"><label>تعليق أو التعديل المطلوب<textarea name="note" rows="2" maxlength="1000"></textarea></label>' + (flow.indexOf('Delivered') >= 0 ? '<label>لينك التسليم (اختياري)<input name="link" dir="ltr"></label>' : '') + '<div class="actions">' + flow.map(function (s) { return '<button class="btn' + (s === 'Revision' || s === 'Cancelled' ? ' ghost' : '') + '" value="' + s + '">' + L[s] + '</button>'; }).join('') + '<button class="btn ghost" value="">تعليق بس</button></div></form>') +
+      (boss && isOpen(r) ? '<form data-form="assign" data-id="' + h(id) + '" class="row"><select name="assignee" aria-label="المسؤول">' + opts(S.data.people[Core.GROUPS[r.group].member], r.assignee, 'اختار المسؤول') + '</select><button class="btn ghost">غيّر المسؤول</button></form>' : '') + (r.asker && isOpen(r) && !r.delivered ? '<form data-form="due" data-id="' + h(id) + '" class="row"><input type="date" name="due" aria-label="ميعاد التسليم" value="' + h(r.due) + '" required><button class="btn ghost">غيّر الميعاد</button></form>' : '') + feed(id), 'drawer');
   }
   function showPerson(d, p) {
     var r = S.kpi && S.kpi.rows.filter(function (x) { return x.dept === d && x.person === p; })[0]; if (!r) return;
@@ -285,7 +398,31 @@
   }
   function userForm(id) {
     var u = id ? S.users.filter(function (x) { return x.username === id; })[0] : { role: 'member', dept: 'am', active: true }, names = {}; Core.DEPTS.forEach(function (d) { names[d] = Core.FIELD[d].label; });
-    open('<h2>' + (id ? 'تعديل ' + h(u.name) : 'يوزر جديد') + '</h2><form data-form="user" data-id="' + h(id || '') + '"><div class="grid"><label>اليوزر (إنجليزي)<input name="username" dir="ltr" required pattern="[a-zA-Z0-9._\\-]{3,40}" value="' + h(u.username || '') + '"' + (id ? ' readonly' : '') + '></label><label>الاسم الظاهر<input name="name" value="' + h(u.name || '') + '"></label><label>الصلاحية<select name="role">' + opts(['member', 'admin'], u.role, undefined, { member: 'موظف / تيم ليدر', admin: 'إدارة: يشوف كل حاجة' }) + '</select></label><label class="only-member">الوظيفة<select name="dept" data-ch="udept">' + opts(Core.DEPTS, u.dept || 'am', undefined, names) + '</select></label><label class="only-member">الاسم في الشيت<select name="person">' + opts(S.data.people[u.dept || 'am'], u.person, '') + '</select></label><label>' + (id ? 'باسورد جديد (سيبه فاضي لو مش هتغيره)' : 'باسورد مؤقت (5 حروف أو أرقام على الأقل)') + '<input name="password" type="password" autocomplete="new-password" dir="ltr" minlength="5"' + (id ? '' : ' required') + '></label><label class="check wide"><input type="checkbox" name="active"' + (u.active ? ' checked' : '') + '> شغال</label></div><div class="actions"><button class="btn">حفظ</button>' + (id && id !== S.data.me.username ? '<button type="button" class="btn ghost" data-act="deluser" data-id="' + h(id) + '">حذف</button>' : '') + '</div></form>');
+    var some = Array.isArray(u.scope), cos = S.data.options.company || [];
+    open('<h2>' + (id ? 'تعديل ' + h(u.name) : 'يوزر جديد') + '</h2><form data-form="user" data-id="' + h(id || '') + '"><div class="grid"><label>اليوزر (إنجليزي، 3 حروف على الأقل)<input name="username" dir="ltr" required title="حروف إنجليزي وأرقام، 3 على الأقل" pattern="[a-zA-Z0-9._\\-]{3,40}" value="' + h(u.username || '') + '"' + (id ? ' readonly' : '') + '></label><label>الاسم الظاهر<input name="name" value="' + h(u.name || '') + '"></label><label class="wide">' + (id ? 'باسورد جديد (سيبه فاضي لو مش هتغيره)' : 'باسورد مؤقت (5 حروف أو أرقام على الأقل)') + '<input name="password" type="text" autocomplete="off" dir="ltr" minlength="5"' + (id ? '' : ' required') + '></label></div>' +
+      '<div class="seg">' + [['member', 'موظف / تيم ليدر'], ['custom', 'صلاحيات مخصصة'], ['admin', 'إدارة']].map(function (x) { return '<label><input type="radio" name="role" data-ch="urole" value="' + x[0] + '"' + (u.role === x[0] ? ' checked' : '') + '><span>' + x[1] + '</span></label>'; }).join('') + '</div>' +
+      '<p class="note only-member">بياخد صلاحيات وظيفته على العملاء المتسجلين باسمه. تقدر تقفل عنه أي قسم من تحت.</p><p class="note only-custom">للي ملوش وظيفة على العملاء: HR، محاسب، مدير شركة. بيشوف اللي تفتحه هنا بس.</p><p class="note only-admin">بيشوف ويعدّل كل حاجة، وبيعمل يوزرات.</p>' +
+      '<div class="grid only-member"><label>الوظيفة<select name="dept" data-ch="udept">' + opts(Core.DEPTS, u.dept || 'am', undefined, names) + '</select></label><label>الاسم في الشيت<select name="person">' + opts(S.data.people[u.dept || 'am'], u.person, '') + '</select></label></div>' +
+      '<div class="not-admin"><h3>الأقسام</h3><div class="perms">' + Object.keys(Core.MODS).map(function (m) { var v = id && u.role !== 'admin' ? Core.lvl(u, m) : 2; return '<fieldset><legend>' + Core.MODS[m] + '</legend>' + [[0, 'مخفي'], [1, 'يشوف'], [2, 'يعدّل']].map(function (o) { return '<label><input type="radio" name="p.' + m + '" value="' + o[0] + '"' + (v === o[0] ? ' checked' : '') + '><span>' + o[1] + '</span></label>'; }).join('') + '</fieldset>'; }).join('') + '</div>' +
+      '<h3>الشركات</h3><label><select name="scope" aria-label="الشركات">' + opts(['own', 'all', 'some'], some ? 'some' : u.scope || 'own', undefined, { own: 'عملاؤه بس (للموظف)', all: 'كل الشركات', some: 'شركات معينة' }) + '</select></label><div class="tabs only-some">' + cos.map(function (c) { return '<label class="check"><input type="checkbox" name="co" value="' + h(c) + '"' + (some && u.scope.indexOf(c) >= 0 ? ' checked' : '') + '> <bdi>' + h(c) + '</bdi></label>'; }).join('') + '</div><p class="note only-member">الشركات الزيادة على شغله بيشوفها بس، من غير تعديل.</p></div>' +
+      '<label class="check"><input type="checkbox" name="active"' + (u.active ? ' checked' : '') + '> الحساب شغال</label><div class="actions"><button class="btn">حفظ</button>' + (id && id !== S.data.me.username ? '<button type="button" class="btn ghost" data-act="deluser" data-id="' + h(id) + '">حذف</button>' : '') + '</div></form>', 'drawer');
+  }
+  function attForm(p) {
+    var r = p.id ? S.data.attendance.filter(function (x) { return x.id === p.id; })[0] : { type: 'Permit', person: p.p || '', group: p.g || (free() ? S.ag || 'account' : group()), from: p.d || S.data.today, to: '' }; if (!r) return;
+    var gs = free() ? Object.keys(Core.GROUPS) : [group()], names = {}; gs.forEach(function (g) { names[g] = Core.GROUPS[g].label; });
+    open('<h2>' + (p.id ? 'تعديل السجل ' + h(p.id) : 'تسجيل إذن أو غياب أو ريموت') + '</h2><form data-form="att" data-id="' + h(p.id || '') + '"><div class="seg">' + ['Permit', 'Absence', 'Remote'].map(function (t) { return '<label><input type="radio" name="type" value="' + t + '"' + (r.type === t ? ' checked' : '') + '><span>' + tr(t) + '</span></label>'; }).join('') + '</div><div class="grid"><label>القسم<select name="group" data-ch="agroup">' + opts(gs, r.group, undefined, names) + '</select></label><label>الموظف<select name="person" required>' + opts(staffOf(r.group), r.person, '') + '</select></label><label>التاريخ<input type="date" name="from" required value="' + h(r.from) + '"></label><label class="not-permit">لحد يوم (لو أكتر من يوم)<input type="date" name="to" value="' + h(r.to === r.from ? '' : r.to) + '"></label><label class="only-permit">من ساعة<input type="time" name="t1" value="' + h(r.t1 || '') + '"></label><label class="only-permit">لحد ساعة<input type="time" name="t2" value="' + h(r.t2 || '') + '"></label><label class="wide">السبب<input name="reason" maxlength="500" value="' + h(r.reason || '') + '"></label></div><div class="actions"><button class="btn">حفظ في الشيت</button>' + (p.id ? '<button type="button" class="btn ghost" data-act="delatt" data-id="' + h(p.id) + '">حذف</button>' : '') + '</div></form>');
+  }
+  function staffOf(g) { return Core.staff(S.data.people).filter(function (p) { return p.group === g; }).map(function (p) { return p.person; }); }
+  function ihForm(id) {
+    var r = id ? S.data.inhouse.filter(function (x) { return x.id === id; })[0] : { company: S.hf.company, group: free() ? S.hf.group || 'media' : group(), priority: 'Medium', due: Core.addDays(S.data.today, 7) }, gs = free() ? Object.keys(Core.GROUPS) : [group()], names = {}; gs.forEach(function (g) { names[g] = Core.GROUPS[g].label; });
+    var cos = (S.data.options.company || []).filter(function (c) { return S.data.me.dept || admin() || S.data.me.scope === 'all' || S.data.me.scope.indexOf(c) >= 0; });
+    open('<h2>' + (id ? 'تعديل المهمة' : 'مهمة إن هاوس جديدة') + '</h2><form data-form="ih" data-id="' + h(id || '') + '"><div class="grid"><label>الشركة<select name="company" required>' + opts(cos, r.company, '') + '</select></label><label>القسم<select name="group" data-ch="hgroupf">' + opts(gs, r.group, undefined, names) + '</select></label><label class="wide">المهمة<input name="title" required maxlength="160" value="' + h(r.title) + '"></label><label class="wide">التفاصيل<textarea name="details" rows="4" maxlength="3000">' + h(r.details) + '</textarea></label><label>المسؤول<select name="assignee">' + opts(staffOf(r.group), r.assignee, 'لسه مش متوزعة') + '</select></label><label>الأولوية<select name="priority">' + opts(['High', 'Medium', 'Low'], r.priority) + '</select></label><label>ميعاد التسليم<input type="date" name="due" required value="' + h(r.due) + '"></label><label>لينك (اختياري)<input name="link" dir="ltr" value="' + h(r.link) + '"></label></div><button class="btn">حفظ</button></form>');
+  }
+  function showIh(id) {
+    var r = S.data.inhouse.filter(function (x) { return x.id === id; })[0]; if (!r) return;
+    open('<h2>' + h(r.title) + '</h2><p class="sub">' + h(r.id) + ' · <bdi>' + h(r.company) + '</bdi> ' + tag(r.status) + (ihLate(r) ? ' ' + tag('متأخر', 'bad') : '') + '</p>' + (r.owner ? '<div class="actions"><button class="btn ghost" data-act="editih" data-id="' + h(id) + '">تعديل</button>' + (admin() ? '<button class="btn ghost" data-act="delih" data-id="' + h(id) + '">حذف</button>' : '') + '</div>' : '') +
+      '<dl><div><dt>القسم</dt><dd>' + ((Core.GROUPS[r.group] || {}).label || '') + '</dd></div><div><dt>المسؤول</dt><dd>' + (h(r.assignee) || 'لسه مش متوزعة') + '</dd></div><div><dt>الأولوية</dt><dd>' + tr(r.priority) + '</dd></div><div><dt>ميعاد التسليم</dt><dd>' + dt(r.due) + '</dd></div>' + (r.done ? '<div><dt>خلصت</dt><dd>' + dt(r.done) + '</dd></div>' : '') + '<div><dt>اللي طلبها</dt><dd>' + h(r.by) + '</dd></div>' + (url(r.link) ? '<div><dt>اللينك</dt><dd><a target="_blank" rel="noopener noreferrer" href="' + h(r.link) + '">افتح اللينك</a></dd></div>' : '') + (r.details ? '<div class="wide"><dt>التفاصيل</dt><dd class="pre">' + h(r.details) + '</dd></div>' : '') + '</dl>' +
+      (r.doer ? '<form data-form="ihmove" data-id="' + h(id) + '"><div class="grid"><label>الحالة<select name="to">' + opts(Core.IH, r.status) + '</select></label><label>لينك التسليم (اختياري)<input name="link" dir="ltr"></label><label class="wide">تعليق<textarea name="note" rows="2" maxlength="1000"></textarea></label></div><button class="btn">حفظ</button></form>' : '') + feed(id), 'drawer');
   }
   function passwordForm(force) { open('<h2>تغيير الباسورد</h2>' + (force ? '<p class="sub">ده أول دخول ليك، اختار باسورد خاص بيك.</p>' : '') + '<form data-form="password">' + (force && S.temp ? '' : '<label>' + (force ? 'الباسورد المؤقت اللي دخلت بيه' : 'الباسورد الحالي') + '<input name="old" type="password" autocomplete="current-password" dir="ltr" required></label>') + '<label>الباسورد الجديد (5 حروف أو أرقام على الأقل)<input name="next" type="password" autocomplete="new-password" dir="ltr" minlength="5" required></label><button class="btn">حفظ</button></form>'); }
   function confirmBox(text, yes, fn) { open('<h2>' + h(text) + '</h2><div class="actions"><button class="btn" data-act="yes">' + h(yes) + '</button><button class="btn ghost" data-act="close">رجوع</button></div>'); S.yes = fn; }
@@ -311,17 +448,33 @@
   }
   function sendRows(dry) { return call('importRows', { rows: impRows(), dry: dry, addPeople: S.imp.addPeople }); }
 
+  function download(L, name) {
+    var text = '\uFEFF' + L.map(function (r) { return r.map(function (c) { c = String(c); if (/^[=+\-@]/.test(c)) c = "'" + c; return '"' + c.replace(/"/g, '""') + '"'; }).join(','); }).join('\r\n');
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' })); a.download = name; a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  }
+  function attCsv() { // monthly totals, one row per person
+    var from = S.am + '-01', to = Core.addDays(Core.addMonths(from, 1), -1), L = [['الموظف', 'القسم', 'عدد الأذونات', 'ساعات الأذونات', 'أيام الغياب', 'أيام الريموت']];
+    Core.staff(S.data.people).filter(function (p) { return free() ? !S.ag || p.group === S.ag : p.group === group(); }).forEach(function (p) { var t = Core.attSum(S.data.attendance.filter(function (r) { return r.person === p.person && r.group === p.group; }), from, to, S.data.settings); L.push([p.person, Core.GROUPS[p.group].label, t.permits, num(t.hours), t.absence, t.remote]); });
+    download(L, 'massar-attendance-' + S.am + '.csv');
+  }
   function csvOut() {
     var L = [['القسم', 'الشخص', 'النتيجة', 'التصنيف', 'تغطية البيانات %', 'نسبة التجديد %', 'اتجدد', 'مجددش', 'خلص من غير قرار', 'مستني التحصيل', 'نصيبه من تجديدات الشركة %'].concat(Core.KEYS.slice(1).map(function (k) { return Core.KPIS[k] + ' %'; }))], n = function (v) { return v === null ? '' : Math.round(v * 10) / 10; };
     S.kpi.rows.forEach(function (r) { var t = r.parts.renewal.detail; L.push([Core.FIELD[r.dept].label, r.person, n(r.score), r.grade.label, n(r.coverage), n(r.parts.renewal.value), t.renewed, t.lost, t.overdue, t.uncollected, n(r.share)].concat(Core.KEYS.slice(1).map(function (k) { return n(r.parts[k].value); }))); });
-    var text = '\uFEFF' + L.map(function (r) { return r.map(function (c) { c = String(c); if (/^[=+\-@]/.test(c)) c = "'" + c; return '"' + c.replace(/"/g, '""') + '"'; }).join(','); }).join('\r\n');
-    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' })); a.download = 'massar-kpi-' + S.kpi.from + '_' + S.kpi.to + '.csv'; a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+    download(L, 'massar-kpi-' + S.kpi.from + '_' + S.kpi.to + '.csv');
   }
 
   /* ---------- events ---------- */
   var A = {
-    theme: function () { theme(theme() === 'light' ? 'dark' : 'light'); render(); }, demo: startDemo, unlink: function () { store('massar_api', null); login(); }, close: close, exit: function () { S.demo = null; S.data = null; S.users = null; S.imp = null; login(); },
-    go: function (e) { S.view = e.dataset.v; if (S.view === 'users') S.users = null; render(); window.scrollTo(0, 0); }, refresh: function () { act(refresh, 'اتحدّث من الشيت'); },
+    theme: function (e) { theme(e.dataset.v); close(); render(); }, menu: menu,
+    bell: function () { var x = actions(); open('<h2>محتاج تصرف دلوقتي</h2><p class="sub">' + (x.length ? x.length + ' حاجة، الأقدم الأول' : '') + '</p>' + (x.length ? actionRows(x) : empty('مفيش تجديدات قريبة ولا حاجة متأخرة.')), 'drawer'); },
+    find: function () { S.view = 'clients'; render(); $('#q').focus(); },
+    company: function (e) { S.f = { q: '', status: '', pkg: '', who: '', company: e.dataset.v }; S.view = 'clients'; render(); }, risk: function () { S.f = { q: '', status: '', pkg: '', who: '', company: '', risk: true }; S.view = 'clients'; render(); },
+    mon: function (e) { S.am = Core.addMonths(S.am + '-01', +e.dataset.v).slice(0, 7); render(); }, newatt: function () { attForm({}); }, attcell: function (e) { attForm(e.dataset); }, attcsv: attCsv,
+    delatt: function (e) { confirmBox('تحذف السجل ده؟ هيتشال من الشيت كمان.', 'احذف', function () { save('attDelete', { id: e.dataset.id }, 'اتحذف'); }); },
+    newih: function () { ihForm(); }, editih: function (e) { ihForm(e.dataset.id); }, ih: function (e) { showIh(e.dataset.id); }, hco: function (e) { S.hf.company = S.hf.company === e.dataset.v ? '' : e.dataset.v; render(); },
+    delih: function (e) { confirmBox('تحذف المهمة دي؟', 'احذف', function () { save('ihMove', { id: e.dataset.id, remove: true }, 'اتحذفت'); }); },
+    demo: startDemo, unlink: function () { store('massar_api', null); login(); }, close: close, exit: function () { S.demo = null; S.data = null; S.users = null; S.imp = null; login(); },
+    go: function (e) { close(); S.view = e.dataset.v; if (S.view === 'users') S.users = null; render(); window.scrollTo(0, 0); }, refresh: function () { close(); act(refresh, 'اتحدّث من الشيت'); },
     client: function (e) { showClient(e.dataset.id); }, newclient: function () { clientForm(); }, editclient: function (e) { clientForm(e.dataset.id); }, renew: function (e) { renewForm(e.dataset.id); },
     newreq: function (e) { reqForm(e.dataset.id); }, request: function (e) { showReq(e.dataset.id); }, person: function (e) { showPerson(e.dataset.d, e.dataset.p); }, kd: function (e) { S.kd = e.dataset.v; render(); },
     collect: function (e) { save('renewalSet', { id: e.dataset.id, collected: !!e.dataset.to }, 'اتحفظ'); }, delrenew: function (e) { confirmBox('تحذف سجل التجديد ده؟ هيخرج من حساب النسبة ومش هيرجع.', 'احذف', function () { save('renewalSet', { id: e.dataset.id, remove: true }, 'اتحذف'); }); },
@@ -342,9 +495,17 @@
     req: function (v) { save('requestSave', v, 'الطلب اتبعت'); }, move: function (v, f, b) { save('requestMove', { id: f.dataset.id, to: b ? b.value : '', note: v.note, link: v.link }, 'اتحفظ'); },
     assign: function (v, f) { save('requestMove', { id: f.dataset.id, assignee: v.assignee }, 'اتغيّر المسؤول'); }, due: function (v, f) { save('requestMove', { id: f.dataset.id, due: v.due }, 'اتغيّر الميعاد'); },
     review: function (v, f) { save('reviewSave', Object.assign(v, { dept: f.dataset.d, person: f.dataset.p }), 'اتحفظ التقييم'); },
-    user: function (v, f) { S.users = null; save('userSave', Object.assign(v, { isNew: !f.dataset.id, active: !!v.active }), 'اتحفظ اليوزر'); }
+    user: function (v, f) {
+      var p = { username: v.username, name: v.name, role: v.role, dept: v.dept, person: v.person, password: v.password, isNew: !f.dataset.id, active: !!v.active, perms: {}, scope: v.scope === 'some' ? $$('[name=co]:checked', f).map(function (i) { return i.value; }) : v.scope };
+      Object.keys(Core.MODS).forEach(function (m) { p.perms[m] = +v['p.' + m]; });
+      S.users = null; save('userSave', p, 'اتحفظ اليوزر');
+    },
+    att: function (v, f) { save('attSave', Object.assign(v, { id: f.dataset.id }), 'اتسجل في الشيت'); }, ih: function (v, f) { save('ihSave', Object.assign(v, { id: f.dataset.id }), 'اتحفظت المهمة'); },
+    ihmove: function (v, f) { var r = S.data.inhouse.filter(function (x) { return x.id === f.dataset.id; })[0]; save('ihMove', { id: f.dataset.id, to: v.to === r.status ? '' : v.to, link: v.link, note: v.note }, 'اتحفظ'); }
   };
   var CH = {
+    urole: function (e) { if (e.form.dataset.id || e.value === 'admin') return; Object.keys(Core.MODS).forEach(function (m) { $$('[name="p.' + m + '"]', e.form).forEach(function (i) { i.checked = i.value === (e.value === 'custom' ? '0' : '2'); }); }); }, // a new custom user starts with nothing open
+    ag: function (e) { S.ag = e.value; render(); }, agroup: function (e) { e.form.person.innerHTML = opts(staffOf(e.value), '', ''); }, hcompany: function (e) { S.hf.company = e.value; render(); }, hgroup: function (e) { S.hf.group = e.value; render(); }, hdone: function (e) { S.hf.done = e.checked; render(); }, hgroupf: function (e) { e.form.assignee.innerHTML = opts(staffOf(e.value), '', 'لسه مش متوزعة'); }, company: function (e) { S.f.company = e.value; render(); }, risk: function (e) { S.f.risk = e.checked; render(); },
     wd: function (e) { S.wd = e.value; render(); }, persona: function (e) { S.persona = S.personas[+e.value]; S.view = 'home'; S.kpi = null; S.users = null; act(refresh); }, status: function (e) { S.f.status = e.value; render(); }, pkg: function (e) { S.f.pkg = e.value; render(); }, who: function (e) { S.f.who = e.value; render(); },
     rgroup: function (e) { S.rf.group = e.value; render(); }, rmine: function (e) { S.rf.mine = e.value; render(); }, rdone: function (e) { S.rf.done = e.checked; render(); }, per: function (e) { var p = period(S.per); S.per = e.value; if (S.per === 'c') S.custom = { from: p[0], to: p[1] }; render(); },
     from: function (e) { S.custom.from = e.value; render(); }, to: function (e) { S.custom.to = e.value; render(); }, rtype: function (e) { save('renewalSet', { id: e.dataset.id, type: e.value }, 'اتحفظ'); },
@@ -367,8 +528,14 @@
   document.addEventListener('mouseover', tip); document.addEventListener('focusin', tip); document.addEventListener('scroll', function () { $('#tip').style.display = 'none'; }, true);
   document.addEventListener('dragover', function (ev) { ev.preventDefault(); }); document.addEventListener('drop', function (ev) { ev.preventDefault(); if (ev.target.closest('#drop') && ev.dataTransfer.files[0]) readFile(ev.dataTransfer.files[0]); });
 
-  // Sheet edits show up by themselves: re-read every 90 seconds while the page is visible and nobody is typing.
-  setInterval(function () { if (!S.data || S.demo || S.busy || document.hidden || $('#dlg').open || ['import', 'settings'].indexOf(S.view) >= 0 || /INPUT|SELECT|TEXTAREA/.test((document.activeElement || {}).tagName)) return; refresh().catch(function () { /* next round retries */ }); }, 90000);
+  // Sheet edits show up by themselves. The server marks every change; the page asks for the mark, and reloads only when it moved.
+  function idle() { return S.data && !S.demo && !S.busy && !document.hidden && !$('#dlg').open && ['import', 'settings'].indexOf(S.view) < 0 && !/INPUT|SELECT|TEXTAREA/.test((document.activeElement || {}).tagName); }
+  function quiet() { S.busy = 1; return refresh().catch(function () { /* next round retries */ }).finally(function () { S.busy = 0; }); }
+  setInterval(function () {
+    if (!idle() || S.data.rev === undefined || S.asking) return; S.asking = true;
+    call('pulse').then(function (r) { if (S.data && r.rev !== S.data.rev && idle()) return quiet(); }).catch(function () { /* the slow round below still runs */ }).finally(function () { S.asking = false; });
+  }, 12000);
+  setInterval(function () { if (idle()) quiet(); }, 180000);
 
   if (apiUrl() && token()) refresh().catch(function (e) { if (!S.data) login(e.message); }); else login();
 })();

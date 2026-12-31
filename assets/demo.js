@@ -27,5 +27,10 @@ function demoSeed() {
     });
   });
   Core.DEPTS.forEach(function (d) { P[d].forEach(function (p, i) { [0, 1, 2].forEach(function (b) { var m = M(today.slice(0, 7) + '-01', -b).slice(0, 7); db.reviews.push({ id: d + '|' + p + '|' + m, dept: d, person: p, month: m, score: 68 + (i * 11 + b * 5 + d.length * 3) % 28, note: '', by: 'تجربة', at: today }); }); }); });
+  db.inhouse = [['Massar', 'media', 'حملة توظيف للشركة', 'In Progress', 4], ['Massar', 'seo', 'تحديث موقع مسار', 'Review', 2], ['Massar', 'graphic', 'بروفايل الشركة 2027', 'New', 9], ['Rayhana', 'social', 'خطة محتوى حسابات ريحانة', 'In Progress', -2], ['Rayhana', 'graphic', 'هوية جديدة للعروض', 'Done', -6], ['fayroz', 'media', 'إعلانات متجر فيروز', 'New', 6], ['fayroz', 'seo', 'مراجعة سرعة المتجر', 'Done', -9], ['fayroz', 'social', 'تصوير منتجات الشهر', 'On Hold', 1]].map(function (x, i) {
+    return { id: 'IH-00' + (i + 1), company: x[0], group: x[1], title: x[2], details: '', assignee: P[Core.GROUPS[x[1]].member][i % 2], priority: pick(['High', 'Medium', 'Low'], i), due: D(today, x[4]), status: x[3], done: x[3] === 'Done' ? D(today, x[4]) + ' 12:00' : '', link: '', by: 'الإدارة', created: D(today, -12) + ' 10:00' }; });
+  var all = Core.staff(P), R = { Permit: ['مشوار بنك', 'كشف دكتور', 'ظرف عائلي'], Absence: ['تعبان', 'ظرف طارئ'], Remote: ['شغل من البيت', 'سفر'] };
+  db.attendance = [[1, 'Permit', 0], [6, 'Remote', 0, 1], [9, 'Absence', 0], [3, 'Remote', -3, 1], [4, 'Absence', -4], [10, 'Permit', -5], [12, 'Remote', -7, 2], [7, 'Permit', -8], [2, 'Absence', -10, 1], [14, 'Permit', -11], [5, 'Remote', -13], [8, 'Absence', -15], [11, 'Remote', -17, 1], [1, 'Permit', -18], [13, 'Permit', -21], [6, 'Absence', -24]].map(function (x, i) {
+    var p = all[x[0] % all.length], per = x[1] === 'Permit'; return { id: 'AT-' + ('00' + (i + 1)).slice(-3), from: D(today, x[2]), to: x[3] ? D(today, x[2] + x[3]) : '', person: p.person, group: Core.GROUPS[p.group].label, type: Core.ATT[x[1]], t1: per ? '13:00' : '', t2: per ? '15:00' : '', reason: pick(R[x[1]], i), by: i % 4 ? 'تيم ليدر' : '', at: '' }; });
   return db;
 }
