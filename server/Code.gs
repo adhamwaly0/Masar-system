@@ -1231,8 +1231,9 @@ function SheetStore() {
       sh.getRange(at[0] + 1, at[1] + 1).setValue(label); SpreadsheetApp.flush();
     },
     payBusy: function (on) { // the month cell says Loading while its month is not in place yet
-      var sh = other('pay', 0).getSheetByName('Summary'), v = sh.getRange(1, 1, 7, 9).getValues(), at = Core.payMonthAt(v), c = sh.getRange(at[0] + 1, at[1] + 1); c.setNumberFormat(on ? '"Loading "@' : '@');
-      if (!on && typeof v[at[0]][at[1]] !== 'string') c.setValue(Core.monthLabel(Core.monthKey(plain([[v[at[0]][at[1]]]], other('pay', 0).getSpreadsheetTimeZone())[0][0]))); // a picked month that Sheets turned into a date
+      var sh = other('pay', 0).getSheetByName('Summary'), v = sh.getRange(1, 1, 7, 9).getValues(), at = Core.payMonthAt(v), c = sh.getRange(at[0] + 1, at[1] + 1), m = v[at[0]][at[1]];
+      if (typeof m !== 'string') c.setNumberFormat('@').setValue(Core.monthLabel(Core.monthKey(plain([[m]], other('pay', 0).getSpreadsheetTimeZone())[0][0]))); // a month that Sheets turned into a date goes back to text first
+      c.setNumberFormat(on ? '"Loading "@' : '@');
       if (!on) { // the list never runs out: its last month adds the next twelve
         var r = c.getDataValidation(), l = r && r.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST ? r.getCriteriaValues()[0].map(String) : [], k = Core.monthKey(l[l.length - 1]);
         if (k && Core.monthKey(v[at[0]][at[1]]) === k) { for (var i = 0; i < 12; i++) l.push(Core.monthLabel(k = Core.monthNext(k))); c.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(l, true).setAllowInvalid(false).build()); }
