@@ -134,6 +134,24 @@ var Api = (function () {
     fail(x.until ? msg + '. القسم اتقفل ' + PAY_WAIT + ' دقيقة' : msg + '. باقي ' + (PAY_TRIES - x.bad) + ' محاولات');
   }
   function payKey(st, me, p, x) { var k = st.uid() + st.uid(); st.payPass(k, { u: me.username, s: String(p.token || ''), v: x.ver }); return k; } // tied to this login session
+  function payReady(today, k) { return Core.addDays(today, 15) >= Core.monthNext(k) + '-01'; } // from the middle of the month
+  function payCheck(st, me, p) {
+    payOwner(st, me); var k = p.key && st.payPass(String(p.key)), x = st.pay();
+    if (!k || k.u !== me.username || k.s !== String(p.token || '') || k.v !== x.ver) { var e = new Error('اكتب باسورد المرتبات'); e.user = true; e.code = 'pay'; throw e; }
+  }
+  function payKeep(st, d, k) { // saves one month in the archive, then reads it back to be sure
+    st.paySave(k, Core.payRows(d, st.now())); var b = Core.readArchive(st.payArchive())[k], s = Core.paySum(d.people);
+    need(d.people.length ? b && b.people.length === d.people.length && Math.abs(Core.paySum(b.people).net - s.net) < 1 : !b, 'الشهر متحفظش صح، ومفيش حاجة اتمسحت من الشيت. جرّب تاني');
+  }
+  /* The month in the salary sheet was changed by hand: the numbers are still the old month's at that moment, so they are saved under it. */
+  function payMoved(st) {
+    var k = Core.monthKey(st.payMonth()), was = st.paySeen(); if (!k || k === was) return; if (!was) return st.paySeen(k);
+    var a = Core.readArchive(st.payArchive()), d = Core.readPay(st.payTabs()); if (Core.monthKey(d.month) !== k) return;
+    function key(l) { return l.map(function (p) { return [p.dept, p.name, p.net].join('|'); }).sort().join('\n'); }
+    if (k > was) { if (!a[was] && d.people.length) { d.month = Core.monthLabel(was); payKeep(st, d, was); } }
+    else if (a[k] && key(a[k].people) === key(d.people)) st.paySave(k, []); // moved back at once: the month is open again
+    st.paySeen(k);
+  }
   function monthSum(l) {
     var s = Core.taskSum(l), who = {}, r3 = function (v) { return Math.round(v * 1000) / 1000; };
     l.forEach(function (x) { if (x.done && x.who) who[x.who] = r3((who[x.who] || 0) + (x.kpi || 0)); });
@@ -459,9 +477,15 @@ var Api = (function () {
     payOpen: function (st, me, p) { payOwner(st, me); var x = st.pay(); need(x.hash, 'اعمل باسورد المرتبات الأول'); tryPay(st, x, p.password, x, 'باسورد المرتبات غلط'); return { key: payKey(st, me, p, x) }; },
     payLock: function (st, me, p) { payOwner(st, me); if (p.key) st.payPass(String(p.key), null); return {}; },
     payData: function (st, me, p) {
-      payOwner(st, me); var k = p.key && st.payPass(String(p.key)), x = st.pay();
-      if (!k || k.u !== me.username || k.s !== String(p.token || '') || k.v !== x.ver) { var e = new Error('اكتب باسورد المرتبات'); e.user = true; e.code = 'pay'; throw e; }
-      var rev = st.rev ? st.rev('pay') : '', d = Core.readPay(st.payTabs()); d.rev = rev; d.at = st.now(); d.url = st.payUrl(); return d;
+      payCheck(st, me, p);
+      var rev = st.rev ? st.rev('pay') : '', d = Core.readPay(st.payTabs()); d.rev = rev; d.at = st.now(); d.url = st.payUrl(); d.archive = st.payArchive(); d.archUrl = st.payArchUrl(); if (!st.paySeen()) st.paySeen(Core.monthKey(d.month)); return d;
+    },
+    payNext: function (st, me, p) { // closes the open month and gets the same sheet ready for the next one
+      payCheck(st, me, p); var d = Core.readPay(st.payTabs()), k = Core.monthKey(d.month); need(k, 'اختار الشهر في تبويب Summary الأول');
+      need(p.month === k, 'الشهر في الشيت اتغيّر. راجع القسم وجرّب تاني'); var nx = Core.monthNext(k); need(payReady(st.today(), k), 'لسه بدري على شهر ' + Core.monthLabel(nx));
+      if (st.payStep() !== k) { need(d.people.length, 'مفيش موظفين في الشيت'); st.payCopy(d.month); payKeep(st, d, k); st.payStep(k); } // a retry after a failure half way goes straight to clearing
+      st.payClear(Core.monthLabel(nx)); st.paySeen(nx); st.payStep(''); st.payMark();
+      return { month: nx, left: Core.readPay(st.payTabs()).people.filter(function (x) { return x.comm || x.bonus || x.ded; }).map(function (x) { return x.name + ' (' + x.dept + ')'; }) };
     },
 
     users: function (st, me) { need(me.role === 'admin'); return { users: st.users().map(publicUser) }; },
@@ -517,6 +541,6 @@ var Api = (function () {
     if (u.mustChange && p.action !== 'password' && p.action !== 'logout') { var m = new Error('غيّر الباسورد المؤقت الأول'); m.user = true; m.code = 'password'; throw m; }
     return run(st, u, p);
   }
-  return { handle: handle, run: run, setPw: setPw, sync: sync, FLOW: REQ_FLOW };
+  return { handle: handle, run: run, setPw: setPw, sync: sync, payReady: payReady, payMoved: payMoved, FLOW: REQ_FLOW };
 })();
 if (typeof module !== 'undefined') module.exports = Api;

@@ -10,13 +10,14 @@ export function world() {
     getName() { return this.n; } getLastRow() { let l = 0; this.rows.forEach((r, i) => { if ([...r].some(x => x !== '' && x !== undefined)) l = i + 1; }); for (const k in this.f) l = Math.max(l, +k.split(',')[0]); return l; }
     getLastColumn() { return Math.max(...this.rows.map(r => r.length)); }
     getMaxRows() { return this.h; } getMaxColumns() { return this.w; } insertColumnAfter() { this.w++; } insertRowsAfter(_, n) { this.h += n; } hideSheet() {} setFrozenRows() {} setRightToLeft() {} setColumnWidth() {} setName(n) { this.n = n; }
-    deleteRow(r) { this.rows.splice(r - 1, 1); }
+    deleteRow(r) { this.rows.splice(r - 1, 1); } deleteRows(r, n) { this.rows.splice(r - 1, n); }
     getDataRange() { return this.getRange(1, 1, this.getLastRow(), this.getLastColumn()); }
     getRange(r, c, nr = 1, nc = 1) {
       const s = this; assert(nr > 0 && nc > 0, 'empty range');
       const each = f => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => f(r + i, c + j)));
       const g = { getValues: () => each((a, b) => s.at(a, b)), setValues(v) { assert.equal(v.length, nr); assert.equal(v[0].length, nc); each((a, b) => s.put(a, b, v[a - r][b - c])); return g; }, setValue(v) { s.put(r, c, v); return g; },
-        getFormulas: () => each((a, b) => s.f[a + ',' + b] || ''), getFormula: () => s.f[r + ',' + c] || '', getFormulasR1C1: () => each((a, b) => s.f[a + ',' + b] || ''), setFormulaR1C1(x) { s.f[r + ',' + c] = x; return g; }, copyTo() {}, getDataValidations: () => each((a, b) => s.v[b] || null), setDataValidation() { return g; } };
+        getFormulasR1C1: () => each((a, b) => s.f[a + ',' + b] || ''), setFormulaR1C1(x) { if (s.boom && s.boom-- === 1) throw new Error('boom'); s.f[r + ',' + c] = x; s.put(r, c, 0); return g; }, clearContent() { each((a, b) => { delete s.f[a + ',' + b]; s.put(a, b, ''); }); return g; }, getDataValidation: () => s.v[c] || null,
+        getFormulas: () => each((a, b) => s.f[a + ',' + b] || ''), getFormula: () => s.f[r + ',' + c] || '', copyTo() {}, getDataValidations: () => each((a, b) => s.v[b] || null), setDataValidation() { return g; } };
       for (const k of ['setNumberFormat', 'setFontWeight', 'setBackground', 'setFontColor']) g[k] = () => g;
       return uns(g);
     }
@@ -34,11 +35,11 @@ export function world() {
   const ss = { getId: () => 'X', getSheetByName: n => sheets.find(s => s.n === n) || null, getNumSheets: () => sheets.length, insertSheet: n => { const s = new Sheet(n, [], 26); sheets.push(s); return s; }, getSpreadsheetTimeZone: () => 'America/Los_Angeles', getUrl: () => 'https://docs.google.com/x' };
   const attSheets = [new Sheet('Sheet1', [], 26)], triggers = [];
   const att = { ...ss, getId: () => 'ATT', getSheets: () => attSheets, getSheetByName: n => attSheets.find(s => s.n === n) || null, insertSheet: n => { const s = new Sheet(n, [], 26); attSheets.push(s); return s; }, setSpreadsheetTimeZone() {}, getUrl: () => 'https://docs.google.com/att' };
-  const files = {}, opened = []; const file = (id, tabs) => { files[id] = { getId: () => id, getSheets: () => { opened.push(id); return tabs; }, getSheetByName: n => tabs.find(s => s.n === n) || null, getSpreadsheetTimeZone: () => 'Africa/Cairo', getUrl: () => 'https://docs.google.com/' + id }; };
+  const files = {}, opened = []; const file = (id, tabs) => { files[id] = { getId: () => id, getSheets: () => { opened.push(id); return tabs; }, getSheetByName: n => tabs.find(s => s.n === n) || null, getSpreadsheetTimeZone: () => 'Africa/Cairo', getUrl: () => 'https://docs.google.com/' + id, getName: () => 'File ' + id, copy: n => { copies.push([n, JSON.stringify(tabs.map(t => t.rows))]); }, setSpreadsheetTimeZone() {} }; return files[id]; }, copies = [];
   const bytes = b => [...b];
   class FakeDate extends Date { constructor(...a) { if (a.length) super(...a); else super(clock.now); } }
   const ctx = vm.createContext({ console, Date: FakeDate,
-    SpreadsheetApp: { getActiveSpreadsheet: () => uns(ss), openById: id => uns(id === 'ATT' ? att : files[id] || ss), create: () => uns(att), flush() {}, DataValidationCriteria: { VALUE_IN_LIST: 'LIST' }, newDataValidation: () => { const b = { requireDate: () => b, requireValueInList: () => b, requireValueInRange: () => b, setAllowInvalid: () => b, build: () => ({}) }; return b; } },
+    SpreadsheetApp: { getActiveSpreadsheet: () => uns(ss), openById: id => uns(id === 'ATT' ? att : files[id] || ss), create: n => uns(n.includes('Archive') ? file('ARCH', [new Sheet('Sheet1', [], 26)]) : att), flush() {}, DataValidationCriteria: { VALUE_IN_LIST: 'LIST' }, newDataValidation: () => { const b = { requireDate: () => b, requireValueInList: () => b, requireValueInRange: () => b, setAllowInvalid: () => b, build: () => ({}) }; return b; } },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] ?? null, setProperty: (k, v) => { props[k] = v; }, deleteProperty: k => { delete props[k]; }, getProperties: () => ({ ...props }) }) },
     CacheService: { getScriptCache: () => ({ get: k => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; }, getAll: ks => Object.fromEntries(ks.filter(k => k in cache).map(k => [k, cache[k]])) }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) }, ScriptApp: { getProjectTriggers: () => triggers.slice(), deleteTrigger: t => triggers.splice(triggers.indexOf(t), 1), newTrigger: f => ({ forSpreadsheet: id => ({ onChange: () => ({ create: () => triggers.push({ id, getHandlerFunction: () => f }) }) }) }) }, Logger: { log: m => logs.push(m) },
@@ -50,7 +51,7 @@ export function world() {
   cl.rows.forEach(r => r.forEach((v, i) => { if (v instanceof Date) r[i] = vm.runInContext(`new Date(${+v})`, ctx); }));
   vm.runInContext(fs.readFileSync(new URL('../server/Code.gs', import.meta.url), 'utf8'), ctx);
   const ud = ctx.Utilities.parseDate; ctx.Utilities.parseDate = (s, tz) => vm.runInContext(`new Date(${+ud(s, tz)})`, ctx);
-  return { file, opened, Sheet, attSheets, triggers, ctx, cl, lists, sheets, props, cache, logs, clock, post: raw => JSON.parse(ctx.doPost({ postData: { contents: typeof raw === 'string' ? raw : JSON.stringify(raw) } })), tab: n => sheets.find(s => s.n === n) };
+  return { file, files, copies, opened, Sheet, attSheets, triggers, ctx, cl, lists, sheets, props, cache, logs, clock, post: raw => JSON.parse(ctx.doPost({ postData: { contents: typeof raw === 'string' ? raw : JSON.stringify(raw) } })), tab: n => sheets.find(s => s.n === n) };
 }
 if (process.argv[1].endsWith('gas.mjs')) {
   const w = world(); w.ctx.setup(); const pw = w.logs[1].match(/المؤقت: (\S+)/)[1]; w.ctx.setup(); assert.match(w.logs[3], /زي ما هي: admin/); assert.equal(w.triggers.length, 2); assert.equal(w.attSheets.length, 2);
@@ -112,6 +113,23 @@ if (process.argv[1].endsWith('gas.mjs')) {
     for (let i = 0; i < 4; i++) bad({ action: 'payOpen', password: 'x' }, /باقي/); bad({ action: 'payOpen', password: 'x' }, /اتقفل/); bad({ action: 'payOpen', password: 'salary-pass-1' }, /جرّب تاني/); assert.equal(call('payState').wait, 15);
     w.clock.now = new Date(+w.clock.now + 16 * 60000); const k2 = call('payOpen', { password: 'salary-pass-1' }).key; call('payData', { key: k2 }); call('payLock', { key: k2 }); assert.equal(w.post({ action: 'payData', token, key: k2 }).code, 'pay');
     const k3 = call('payOpen', { password: 'salary-pass-1' }).key; w.ctx.resetPayPassword(); assert.equal(call('payState').set, false); const k4 = call('paySet', { old: 'long-enough-1', next: 'salary-pass-2' }).key; assert.equal(w.post({ action: 'payData', token, key: k3 }).code, 'pay'); call('payData', { key: k4 });
+    // months: December is closed into the archive, the sheet is cleared for January, and a failure half way loses nothing
+    { const T = w.files.PAY.getSheets(), sum = T[0], med = T[1], k = call('payOpen', { password: 'salary-pass-2' }).key, H = 5; w.cache['rev:pay'] = 'r0';
+      for (let r = 5; r <= 7; r++) { med.f[r + ',5'] = '=IF(RC[-3]="","",Summary!R3C3)'; med.f[r + ',9'] = '=IF(RC[-7]="","",RC[-2]+RC[-1])'; med.f[r + ',11'] = '=B'; med.f[r + ',13'] = '=D'; med.f[r + ',14'] = '=N'; } delete med.f['6,5']; med.put(6, 5, 20); med.f['5,7'] = '=SUM(R[1]C:R[2]C)/2+200'; med.put(6, 8, 250); med.f['6,8'] = '=200+50'; med.put(6, 10, 3); med.put(6, 15, 'ملاحظة'); sum.v[2] = { getCriteriaType: () => 'LIST', getCriteriaValues: () => [['December 2026'], true] };
+      let q = call('payData', { key: k }); assert.deepEqual(q.archive, []); assert.equal(w.props.PAY_MONTH, '2026-12');
+      assert.equal(w.post({ action: 'payNext', token, month: '2026-12' }).code, 'pay'); assert.equal(w.post({ action: 'payNext', token: t2, key: k, month: '2026-12' }).ok, false); bad({ action: 'payNext', key: k, month: '2026-11' }, /اتغيّر/);
+      med.boom = 2; assert.equal(w.post({ action: 'payNext', token, key: k, month: '2026-12' }).ok, false); assert.equal(sum.at(3, 2), 'December 2026'); assert.equal(w.props.PAY_STEP, '2026-12'); assert.equal(w.copies.length, 1); // stopped in the middle of clearing
+      const rows0 = JSON.stringify(w.files.ARCH.getSheets()[0].rows); call('payNext', { key: k, month: '2026-12' }); assert.equal(JSON.stringify(w.files.ARCH.getSheets()[0].rows), rows0, 'a retry keeps what was saved'); assert.equal(w.copies.length, 1);
+      assert.equal(sum.at(3, 2), 'January 2027'); assert.equal(w.props.PAY_STEP, ''); assert.equal(w.props.PAY_MONTH, '2027-01'); assert.notEqual(w.cache['rev:pay'], 'r0');
+      assert.equal(med.f['6,5'], med.f['5,5']); assert.equal(med.f['5,7'], '=SUM(R[1]C:R[2]C)/2'); assert.equal(med.at(6, 7), ''); assert.equal(med.f['6,8'], undefined); assert.equal(med.at(6, 8), ''); assert.equal(med.at(6, 10), ''); assert.equal(med.at(6, 15), ''); assert.equal(med.at(6, 2), 'YAN'); assert.equal(med.at(6, 4), 2000); assert.equal(med.f['5,14'], '=N');
+      q = call('payData', { key: k }); const ar = w.ctx.Core.readArchive(q.archive)['2026-12']; assert.deepEqual(ar.people.map(x => [x.dept, x.name, x.days, x.renew, x.net]).join(), 'Media,ZED,30,400,1500,Media,YAN,20,250,2000'); assert.equal(ar.month, 'December 2026'); assert.equal(q.month, 'January 2027'); assert.equal(w.triggers.filter(x => x.id === 'ARCH').length, 1);
+      bad({ action: 'payNext', key: k, month: '2027-01' }, /لسه بدري/); // a second press does not close a month that has not been worked
+      // the month typed by hand: saved before the numbers change, and undone if it is set back at once
+      const ev = id => w.ctx.onSheetChange({ source: { getId: () => id } }), keys = () => Object.keys(w.ctx.Core.readArchive(call('payData', { key: k }).archive)).join(); ev('PAY'); assert.equal(keys(), '2026-12');
+      sum.put(3, 2, 'February 2027'); ev('PAY'); assert.equal(keys(), '2026-12,2027-01'); sum.put(3, 2, 'January 2027'); ev('PAY'); assert.equal(keys(), '2026-12'); assert.equal(w.props.PAY_MONTH, '2027-01');
+      sum.put(3, 2, 'February 2027'); ev('PAY'); med.put(5, 14, 9); sum.put(3, 2, 'January 2027'); ev('PAY'); assert.equal(keys(), '2026-12,2027-01'); w.clock.now = new Date('2027-01-20T10:00:00Z'); call('payNext', { key: k, month: '2027-01' }); assert.equal(w.ctx.Core.readArchive(call('payData', { key: k }).archive)['2027-01'].people.length, 2);
+      assert.equal(w.ctx.Core.readArchive(call('payData', { key: k }).archive)['2026-12'].people.length, 2); w.ctx.linkBooks({ pay: ['PAY'] }); assert.equal(JSON.parse(w.props.BOOKS).pay[1], 'ARCH'); assert(!JSON.stringify([w.cache, w.logs]).includes('ZED'));
+    }
   }
   call('userDelete', { username: 'am1' }); assert.equal(w.post({ action: 'data', token: t2 }).code, 'auth');
   console.log('server: all checks passed');

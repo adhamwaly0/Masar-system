@@ -23,7 +23,12 @@ function MemStore(seed) {
     // db.teams: { graphic: { lists: grid, months: { 0: rows } } }, db.pay: [{ name, v: grid }]
     hasBook: function (k) { return k === 'pay' ? !!db.pay : !!(db.teams && db.teams[k]); },
     teamLists: function (t) { return db.teams[t].lists; }, teamRows: function (t, m) { return db.teams[t].months[m] || []; }, teamUrls: function () { return []; },
-    kept: function () { return null; }, keep: function () {}, payOwner: function () { return db.payOwner || ''; }, payTabs: function () { return db.pay; }, payUrl: function () { return ''; },
+    kept: function () { return null; }, keep: function () {}, payOwner: function () { return db.payOwner || ''; }, payTabs: function () { return db.pay; }, payUrl: function () { return ''; }, payArchUrl: function () { return ''; },
+    payMonth: function () { return db.pay[0].v[2][1]; }, paySeen: function (k) { if (k === undefined) return db.paySeen || ''; db.paySeen = k; }, payStep: function (k) { if (k === undefined) return db.payStep || ''; db.payStep = k; }, payMark: function () {}, payCopy: function () { db.payCopies = (db.payCopies || 0) + 1; },
+    payArchive: function () { return db.payArch || []; }, paySave: function (k, rows) { db.payArch = (db.payArch || [Core.ARCH]).filter(function (r, i) { return !i || Core.monthKey(r[0]) !== k; }).concat(rows); },
+    payClear: function (label) { // the demo sheet has values only, no formulas
+      db.pay.slice(1).forEach(function (t) { var tot = 0; t.v.slice(4).forEach(function (r) { r[4] = 30; r[5] = r[3]; [6, 7, 8, 9, 10, 12].forEach(function (c) { r[c] = ''; }); r[11] = r[3]; tot += r[3]; }); t.v[2][3] = tot; }); db.pay[0].v[2][1] = label;
+    },
     pay: function () { return JSON.parse(JSON.stringify(db.payPw || {})); }, savePay: function (x) { db.payPw = JSON.parse(JSON.stringify(x)); },
     payPass: function (k, v) { if (v === undefined) return pass[k] || null; if (v === null) delete pass[k]; else pass[k] = v; }, ms: function () { return db.ms || Date.now(); }
   };

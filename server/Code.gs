@@ -319,11 +319,61 @@ var Core = (function () {
     });
     return out;
   }
-  function paySum(l) { var o = { n: l.length, basic: 0, earned: 0, comm: 0, bonus: 0, ded: 0, net: 0 }; l.forEach(function (p) { ['basic', 'earned', 'comm', 'bonus', 'ded', 'net'].forEach(function (k) { o[k] += p[k]; }); }); return o; }
+  /* months: the live file holds one month; closed months sit in the archive file, one row per month and employee */
+  var EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  function monthKey(v) { // 'December 2026', 'Dec 2026' or '2026-12…' to '2026-12'
+    var s = String(v === null || v === undefined ? '' : v).trim(), m = s.match(/^(\d{4})-(\d\d)/); if (m) return +m[2] >= 1 && +m[2] <= 12 ? m[1] + '-' + m[2] : '';
+    m = s.match(/^([a-z]{3,9})\.?[\s,-]+(\d{4})$/i); if (!m) return ''; var i = -1; EN.forEach(function (n, j) { if (n.toLowerCase().indexOf(m[1].toLowerCase()) === 0) i = j; });
+    return i < 0 ? '' : m[2] + '-' + ('0' + (i + 1)).slice(-2);
+  }
+  function monthLabel(k) { return EN[+k.slice(5) - 1] + ' ' + k.slice(0, 4); }
+  function monthNext(k) { var y = +k.slice(0, 4), m = +k.slice(5); return m === 12 ? (y + 1) + '-01' : y + '-' + ('0' + (m + 1)).slice(-2); }
+  var ARCH = ['Month', 'Days per Month', 'Department', 'Name', 'Position', 'Basic', 'Working Days', 'Earned Basic', 'Achievement %', 'Continuity', 'Renewal', 'Commission', 'Bonus Days', 'Bonus Value', 'Deduction Days', 'Deduction Value', 'Net Salary', 'Notes', 'Saved At'];
+  function payRows(d, at) {
+    return d.people.map(function (p) { return [d.month, d.days, p.dept, p.name, p.pos, p.basic, p.days, p.earned, p.ach, p.cont, p.renew, p.comm, p.bdays, p.bonus, p.ddays, p.ded, p.net, p.notes, at].map(function (v) { return v === null || v === undefined ? '' : v; }); });
+  }
+  function readArchive(grid) { // { '2026-12': { month, days, at, depts, people } }
+    var o = {}, col = {}, H = ((grid || [])[0] || []).map(norm); function c(n) { return H.indexOf(norm(n)); } for (var k in PAY) col[k] = c(PAY[k]);
+    var cm = c('Month'), cd = c('Department'), dd = c('Days per Month'), ca = c('Saved At'); if (cm < 0 || cd < 0) return o;
+    grid.slice(1).forEach(function (r, i) {
+      var key = monthKey(r[cm]); if (!key) return; var m = o[key] || (o[key] = { month: monthLabel(key), days: numOf(r[dd]) || 30, at: String(r[ca] || ''), depts: [], people: [] }), p = { dept: String(r[cd]).trim(), row: i + 2 };
+      for (var k in col) { var v = col[k] < 0 ? '' : r[col[k]]; p[k] = ['name', 'pos', 'notes'].indexOf(k) >= 0 ? (blank(v) ? '' : String(v).trim()) : numOf(v); }
+      ['basic', 'earned', 'comm', 'bonus', 'ded', 'net'].forEach(function (x) { p[x] = p[x] || 0; });
+      if (!m.depts.some(function (t) { return t.name === p.dept; })) m.depts.push({ name: p.dept, total: null, off: false }); m.people.push(p);
+    });
+    return o;
+  }
+  /* What to change on one department tab for a new month. v: values, f: formulas in R1C1 form ('' where typed).
+     Names, positions and basic pay stay. A column that is a formula on most rows gets it back where it was typed over; in the
+     others, typed amounts go, and a formula built on other cells stays without a number added at its end (=SUM(…)/2+200). */
+  function payReset(v, f) {
+    var hr = -1, ops = []; v.slice(0, 12).some(function (r, i) { var h = r.map(norm); if (h.indexOf(PAY.name) >= 0 && h.indexOf(PAY.net) >= 0) { hr = i; return true; } return false; });
+    if (hr < 0) return null; var H = v[hr].map(norm), nc = H.indexOf(PAY.name), n = v.length - hr - 1, named = 0; if (n < 1) return { row: hr + 2, n: 0, ops: [] };
+    for (var r = hr + 1; r < v.length; r++) if (!blank(v[r][nc])) named++;
+    ['days', 'earned', 'ach', 'cont', 'renew', 'comm', 'bdays', 'bonus', 'ddays', 'ded', 'net', 'notes'].forEach(function (k) {
+      var c = H.indexOf(PAY[k]); if (c < 0) return; var cnt = {}, best = '', set = [], i, x, y;
+      for (i = hr + 1; i < v.length; i++) if (f[i][c]) { cnt[f[i][c]] = (cnt[f[i][c]] || 0) + 1; if (!best || cnt[f[i][c]] > cnt[best]) best = f[i][c]; }
+      if (best && cnt[best] > 1 && cnt[best] * 2 > named) { for (i = hr + 1; i < v.length; i++) if (f[i][c] !== best && (f[i][c] || !blank(v[i][c]) || !blank(v[i][nc]))) set.push([i + 1, best]); if (set.length) ops.push({ col: c + 1, clear: false, set: set }); return; }
+      if (k === 'earned' || k === 'net') return;
+      var typed = false; for (i = hr + 1; i < v.length; i++) { x = f[i][c]; if (!x) { if (!blank(v[i][c])) typed = true; continue; } y = /R(\[|\d|C)/.test(x) ? x.replace(/[+-]\s*\d+(\.\d+)?\s*$/, '') : ''; if (y !== x) typed = true; if (y) set.push([i + 1, y]); }
+      if (typed) ops.push({ col: c + 1, clear: true, set: set });
+    });
+    return { row: hr + 2, n: n, ops: ops };
+  }
+  function payMerge(months) { // several months in one list: one entry per person and department, amounts added up
+    var by = {}, out = []; months.forEach(function (d) { d.people.forEach(function (p) {
+      var k = p.dept + '|' + (norm(p.name) || d.month + p.row), o = by[k], miss = p.basic && p.days !== null && p.days < d.days ? d.days - p.days : 0, lost = miss ? p.basic - p.earned : 0;
+      if (!o) { o = by[k] = { dept: p.dept, row: p.row, name: p.name, notes: '', ach: null, m: 0, miss: 0, lost: 0, days: null, cont: null, renew: null, earned: 0, comm: 0, bonus: 0, ded: 0, net: 0 }; out.push(o); }
+      o.pos = p.pos || o.pos || ''; o.basic = p.basic; o.m++; o.miss += miss; o.lost += lost; ['earned', 'comm', 'bonus', 'ded', 'net'].forEach(function (x) { o[x] += p[x]; }); ['days', 'cont', 'renew'].forEach(function (x) { if (p[x] !== null) o[x] = (o[x] || 0) + p[x]; });
+      if (months.length === 1) { o.ach = p.ach; o.notes = p.notes; }
+    }); });
+    return out;
+  }
+  function paySum(l) { var o = { n: l.length, m: l.reduce(function (a, p) { return a + (p.m || 1); }, 0), basic: 0, earned: 0, comm: 0, bonus: 0, ded: 0, net: 0 }; l.forEach(function (p) { ['basic', 'earned', 'comm', 'bonus', 'ded', 'net'].forEach(function (k) { o[k] += p[k]; }); }); return o; }
 
   return { F: F, FIELD: FIELD, GROUPS: GROUPS, DEPTS: DEPTS, KPIS: KPIS, KEYS: KEYS, DEFAULTS: DEFAULTS, groupOf: groupOf, isLead: isLead,
     addDays: addDays, addMonths: addMonths, diffDays: diffDays, parseDate: parseDate, isExample: isExample, endOf: endOf, pkg: pkg, live: live, norm: norm,
-    MODS: MODS, VIEW: VIEW, lvl: lvl, TASK_TYPES: TASK_TYPES, TASK_MONTHS: TASK_MONTHS, TASK_YEAR: TASK_YEAR, readLists: readLists, readTasks: readTasks, filledTask: filled, taskSum: taskSum, taskMonth: taskMonth, readPay: readPay, paySum: paySum, ATT: ATT, parseTime: parseTime, attType: attType, staff: staff, readAtt: readAtt, isOff: isOff, attDays: attDays, attHours: attHours, attSum: attSum, IH: IH,
+    MODS: MODS, VIEW: VIEW, lvl: lvl, TASK_TYPES: TASK_TYPES, TASK_MONTHS: TASK_MONTHS, TASK_YEAR: TASK_YEAR, readLists: readLists, readTasks: readTasks, filledTask: filled, taskSum: taskSum, taskMonth: taskMonth, readPay: readPay, paySum: paySum, monthKey: monthKey, monthLabel: monthLabel, monthNext: monthNext, ARCH: ARCH, payRows: payRows, readArchive: readArchive, payReset: payReset, payMerge: payMerge, ATT: ATT, parseTime: parseTime, attType: attType, staff: staff, readAtt: readAtt, isOff: isOff, attDays: attDays, attHours: attHours, attSum: attSum, IH: IH,
     settings: settings, grade: grade, points: points, renewalItems: renewalItems, tally: tally, people: people, kpi: kpi };
 })();
 
@@ -463,6 +513,24 @@ var Api = (function () {
     fail(x.until ? msg + '. القسم اتقفل ' + PAY_WAIT + ' دقيقة' : msg + '. باقي ' + (PAY_TRIES - x.bad) + ' محاولات');
   }
   function payKey(st, me, p, x) { var k = st.uid() + st.uid(); st.payPass(k, { u: me.username, s: String(p.token || ''), v: x.ver }); return k; } // tied to this login session
+  function payReady(today, k) { return Core.addDays(today, 15) >= Core.monthNext(k) + '-01'; } // from the middle of the month
+  function payCheck(st, me, p) {
+    payOwner(st, me); var k = p.key && st.payPass(String(p.key)), x = st.pay();
+    if (!k || k.u !== me.username || k.s !== String(p.token || '') || k.v !== x.ver) { var e = new Error('اكتب باسورد المرتبات'); e.user = true; e.code = 'pay'; throw e; }
+  }
+  function payKeep(st, d, k) { // saves one month in the archive, then reads it back to be sure
+    st.paySave(k, Core.payRows(d, st.now())); var b = Core.readArchive(st.payArchive())[k], s = Core.paySum(d.people);
+    need(d.people.length ? b && b.people.length === d.people.length && Math.abs(Core.paySum(b.people).net - s.net) < 1 : !b, 'الشهر متحفظش صح، ومفيش حاجة اتمسحت من الشيت. جرّب تاني');
+  }
+  /* The month in the salary sheet was changed by hand: the numbers are still the old month's at that moment, so they are saved under it. */
+  function payMoved(st) {
+    var k = Core.monthKey(st.payMonth()), was = st.paySeen(); if (!k || k === was) return; if (!was) return st.paySeen(k);
+    var a = Core.readArchive(st.payArchive()), d = Core.readPay(st.payTabs()); if (Core.monthKey(d.month) !== k) return;
+    function key(l) { return l.map(function (p) { return [p.dept, p.name, p.net].join('|'); }).sort().join('\n'); }
+    if (k > was) { if (!a[was] && d.people.length) { d.month = Core.monthLabel(was); payKeep(st, d, was); } }
+    else if (a[k] && key(a[k].people) === key(d.people)) st.paySave(k, []); // moved back at once: the month is open again
+    st.paySeen(k);
+  }
   function monthSum(l) {
     var s = Core.taskSum(l), who = {}, r3 = function (v) { return Math.round(v * 1000) / 1000; };
     l.forEach(function (x) { if (x.done && x.who) who[x.who] = r3((who[x.who] || 0) + (x.kpi || 0)); });
@@ -788,9 +856,15 @@ var Api = (function () {
     payOpen: function (st, me, p) { payOwner(st, me); var x = st.pay(); need(x.hash, 'اعمل باسورد المرتبات الأول'); tryPay(st, x, p.password, x, 'باسورد المرتبات غلط'); return { key: payKey(st, me, p, x) }; },
     payLock: function (st, me, p) { payOwner(st, me); if (p.key) st.payPass(String(p.key), null); return {}; },
     payData: function (st, me, p) {
-      payOwner(st, me); var k = p.key && st.payPass(String(p.key)), x = st.pay();
-      if (!k || k.u !== me.username || k.s !== String(p.token || '') || k.v !== x.ver) { var e = new Error('اكتب باسورد المرتبات'); e.user = true; e.code = 'pay'; throw e; }
-      var rev = st.rev ? st.rev('pay') : '', d = Core.readPay(st.payTabs()); d.rev = rev; d.at = st.now(); d.url = st.payUrl(); return d;
+      payCheck(st, me, p);
+      var rev = st.rev ? st.rev('pay') : '', d = Core.readPay(st.payTabs()); d.rev = rev; d.at = st.now(); d.url = st.payUrl(); d.archive = st.payArchive(); d.archUrl = st.payArchUrl(); if (!st.paySeen()) st.paySeen(Core.monthKey(d.month)); return d;
+    },
+    payNext: function (st, me, p) { // closes the open month and gets the same sheet ready for the next one
+      payCheck(st, me, p); var d = Core.readPay(st.payTabs()), k = Core.monthKey(d.month); need(k, 'اختار الشهر في تبويب Summary الأول');
+      need(p.month === k, 'الشهر في الشيت اتغيّر. راجع القسم وجرّب تاني'); var nx = Core.monthNext(k); need(payReady(st.today(), k), 'لسه بدري على شهر ' + Core.monthLabel(nx));
+      if (st.payStep() !== k) { need(d.people.length, 'مفيش موظفين في الشيت'); st.payCopy(d.month); payKeep(st, d, k); st.payStep(k); } // a retry after a failure half way goes straight to clearing
+      st.payClear(Core.monthLabel(nx)); st.paySeen(nx); st.payStep(''); st.payMark();
+      return { month: nx, left: Core.readPay(st.payTabs()).people.filter(function (x) { return x.comm || x.bonus || x.ded; }).map(function (x) { return x.name + ' (' + x.dept + ')'; }) };
     },
 
     users: function (st, me) { need(me.role === 'admin'); return { users: st.users().map(publicUser) }; },
@@ -846,7 +920,7 @@ var Api = (function () {
     if (u.mustChange && p.action !== 'password' && p.action !== 'logout') { var m = new Error('غيّر الباسورد المؤقت الأول'); m.user = true; m.code = 'password'; throw m; }
     return run(st, u, p);
   }
-  return { handle: handle, run: run, setPw: setPw, sync: sync, FLOW: REQ_FLOW };
+  return { handle: handle, run: run, setPw: setPw, sync: sync, payReady: payReady, payMoved: payMoved, FLOW: REQ_FLOW };
 })();
 
 /* ===== Google Sheet store + web entry points ===== */
@@ -918,7 +992,13 @@ function watchSheets_(books) {
 }
 function onSheetChange(e) { // the graphic, motion and salary files only mark their own section
   var id = e && e.source ? e.source.getId() : '', links = JSON.parse(PropertiesService.getScriptProperties().getProperty('BOOKS') || '{}');
-  for (var k in links) if (links[k].indexOf(id) >= 0) return CacheService.getScriptCache().put('rev:' + k, mark_(), 21600);
+  for (var k in links) if (links[k].indexOf(id) >= 0) {
+    CacheService.getScriptCache().put('rev:' + k, mark_(), 21600);
+    if (k === 'pay' && id === links.pay[0]) { // a month changed by hand is saved before its numbers are typed over
+      var lock = LockService.getScriptLock(); if (lock.tryLock(60000)) try { Api.payMoved(SheetStore()); SpreadsheetApp.flush(); CacheService.getScriptCache().put('rev:pay', mark_(), 21600); } finally { lock.releaseLock(); }
+    }
+    return;
+  }
   bump_();
 }
 function mark_() { return String(new Date().getTime()) + Math.random().toString(36).slice(2, 6); }
@@ -926,7 +1006,7 @@ function mark_() { return String(new Date().getTime()) + Math.random().toString(
 /* Links the graphic, motion and salary files by their IDs, kept in the script properties and never in this file. Run setup after it. */
 function linkBooks(o) { // { graphic: [tasks, lists], motion: [tasks, lists], pay: [salaries] }
   var props = PropertiesService.getScriptProperties(), old = JSON.parse(props.getProperty('BOOKS') || '{}');
-  for (var k in o) { o[k].forEach(function (id) { SpreadsheetApp.openById(id); }); old[k] = o[k]; }
+  for (var k in o) { o[k].forEach(function (id) { SpreadsheetApp.openById(id); }); if (k === 'pay' && !o.pay[1] && (old.pay || [])[1]) o.pay = [o.pay[0], old.pay[1]]; old[k] = o[k]; }
   props.setProperty('BOOKS', JSON.stringify(old));
 }
 /* Run from the editor if the salaries password is lost: the section then asks its owner for a new one. */
@@ -971,7 +1051,7 @@ function SheetStore() {
 
   function book() { return main || (main = SpreadsheetApp.openById(props.getProperty('SHEET_ID'))); }
   function tz() { return zone || (zone = book().getSpreadsheetTimeZone()); }
-  var books = JSON.parse(props.getProperty('BOOKS') || '{}'), openB = {}; // { graphic: [tasks, lists], motion: [tasks, lists], pay: [salaries] }, filled by linkBooks
+  var books = JSON.parse(props.getProperty('BOOKS') || '{}'), openB = {}; // { graphic: [tasks, lists], motion: [tasks, lists], pay: [salaries, archive] }, filled by linkBooks; the archive is made by the script itself
   function other(k, i) { var id = (books[k] || [])[i]; if (!id) throw new Error('الشيت مش مربوط: ' + k); return openB[id] || (openB[id] = SpreadsheetApp.openById(id)); }
   function plain(grid, z) { return grid.map(function (r) { return r.map(function (v) { return v instanceof Date ? Utilities.formatDate(v, z, 'yyyy-MM-dd') : v; }); }); }
   function attBook() { return att || (att = SpreadsheetApp.openById(attId)); }
@@ -1091,7 +1171,43 @@ function SheetStore() {
     pay: function () { return JSON.parse(props.getProperty('PAY') || '{}'); }, savePay: function (x) { props.setProperty('PAY', JSON.stringify(x)); },
     payPass: function (k, v) { k = 'pay:' + k.slice(0, 100); if (v === undefined) { var s = cache.get(k); return s ? JSON.parse(s) : null; } if (v === null) cache.remove(k); else cache.put(k, JSON.stringify(v), CFG.PAY_SEC); },
     payTabs: function () { var b = other('pay', 0), z = b.getSpreadsheetTimeZone(); return b.getSheets().map(function (sh) { return { name: sh.getName(), v: plain(sh.getDataRange().getValues(), z) }; }); },
-    payUrl: function () { return other('pay', 0).getUrl(); }, ms: function () { return new Date().getTime(); },
+    payUrl: function () { return other('pay', 0).getUrl(); },
+    payMonth: function () { var v = other('pay', 0).getSheetByName('Summary').getRange(1, 1, 6, 9).getValues(); for (var i = 0; i < 5; i++) for (var j = 0; j < 9; j++) if (Core.norm(v[i][j]) === 'month') return plain([[v[i + 1][j]]], other('pay', 0).getSpreadsheetTimeZone())[0][0]; return ''; },
+    paySeen: function (k) { if (k === undefined) return props.getProperty('PAY_MONTH') || ''; props.setProperty('PAY_MONTH', k); },
+    payStep: function (k) { if (k === undefined) return props.getProperty('PAY_STEP') || ''; props.setProperty('PAY_STEP', k); },
+    payMark: function () { SpreadsheetApp.flush(); cache.put('rev:pay', mark_(), 21600); },
+    payCopy: function (label) { var b = other('pay', 0); b.copy(b.getName() + ' - ' + label + ' - Backup'); },
+    payArchUrl: function () { return (books.pay || [])[1] ? other('pay', 1).getUrl() : ''; },
+    payArchive: function () { if (!(books.pay || [])[1]) return []; var b = other('pay', 1), sh = b.getSheets()[0]; return sh.getLastRow() < 2 ? [] : plain(sh.getDataRange().getValues(), b.getSpreadsheetTimeZone()); },
+    paySave: function (key, rows) { // the new rows go in first, then the old ones of the same month go
+      var W = Core.ARCH.length, b;
+      if (!books.pay[1]) {
+        b = SpreadsheetApp.create('Massar Salaries Archive'); b.setSpreadsheetTimeZone(CFG.TZ); books.pay[1] = b.getId(); props.setProperty('BOOKS', JSON.stringify(books)); openB[b.getId()] = b;
+        ScriptApp.newTrigger('onSheetChange').forSpreadsheet(b.getId()).onChange().create();
+      }
+      b = other('pay', 1); var sh = b.getSheets()[0]; if (!sh.getLastRow()) { sh.setName('Archive'); sh.getRange(1, 1, sh.getMaxRows(), 1).setNumberFormat('@'); sh.getRange(1, 1, 1, W).setValues([Core.ARCH]); sh.setFrozenRows(1); }
+      var last = sh.getLastRow(), old = last > 1 ? plain(sh.getRange(2, 1, last - 1, 1).getValues(), CFG.TZ) : [];
+      if (rows.length) {
+        if (sh.getMaxRows() < last + rows.length) sh.insertRowsAfter(sh.getMaxRows(), last + rows.length - sh.getMaxRows());
+        sh.getRange(last + 1, 1, rows.length, 1).setNumberFormat('@'); sh.getRange(last + 1, 1, rows.length, W).setValues(rows.map(function (r) { return r.map(function (v) { return typeof v === 'string' ? safe(v) : v; }); }));
+      }
+      for (var i = old.length - 1; i >= 0; i--) if (Core.monthKey(old[i][0]) === key) { var e = i; while (i > 0 && Core.monthKey(old[i - 1][0]) === key) i--; sh.deleteRows(i + 2, e - i + 1); }
+      SpreadsheetApp.flush();
+    },
+    payClear: function (label) { // the month's own entries go; names, basic pay and formulas stay; the month changes last
+      var b = other('pay', 0), sum = null, plan = b.getSheets().map(function (sh) { var g = sh.getDataRange(), o = Core.payReset(g.getValues(), g.getFormulasR1C1()); if (!o && sh.getName() === 'Summary') sum = sh; return { sh: sh, o: o }; });
+      plan.forEach(function (t) {
+        if (t.o) t.o.ops.forEach(function (op) { op.set.forEach(function (s) { t.sh.getRange(s[0], op.col).setFormulaR1C1(s[1]); });
+          if (op.clear) { var r = t.o.row; op.set.concat([[t.o.row + t.o.n]]).forEach(function (s) { if (s[0] > r) t.sh.getRange(r, op.col, s[0] - r, 1).clearContent(); r = s[0] + 1; }); } }); // around the kept formulas, so a stop half way never loses one
+      });
+      SpreadsheetApp.flush();
+      var v = sum.getRange(1, 1, 6, 9).getValues(); for (var i = 0; i < 5; i++) for (var j = 0; j < 9; j++) if (Core.norm(v[i][j]) === 'month') {
+        var c = sum.getRange(i + 2, j + 1), r = c.getDataValidation();
+        if (r && r.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST) { var l = r.getCriteriaValues()[0].map(String); if (l.indexOf(label) < 0) c.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(l.concat(label), true).setAllowInvalid(false).build()); }
+        c.setNumberFormat('@').setValue(label); SpreadsheetApp.flush(); return;
+      }
+      throw new Error('مش لاقي خانة الشهر في Summary');
+    }, ms: function () { return new Date().getTime(); },
     syncStaff: syncStaff, refreshStaff: function () { syncStaff(Core.staff(Core.people({ people: this.people(), clients: list('clients') }))); },
     nextId: function (t, pre) {
       var m = 0; list(t).forEach(function (r) { var x = String(r.id || ''); if (x.indexOf(pre) === 0) m = Math.max(m, parseInt(x.slice(pre.length), 10) || 0); });
@@ -1149,7 +1265,7 @@ function doPost(e) {
       return out_(alive ? { ok: true, rev: rv.rev || '', revs: { graphic: rv['rev:graphic'] || '', motion: rv['rev:motion'] || '', pay: rv['rev:pay'] || '' } } : { ok: false, code: 'auth', error: 'سجّل دخولك من جديد' });
     }
     var st = SheetStore();
-    var reads = { kpi: 1, users: 1, logout: 1, team: 1, teamYear: 1, payState: 1, payData: 1, payLock: 1 }, quiet = { data: 1, login: 1, password: 1, paySet: 1, payOpen: 1 };
+    var reads = { kpi: 1, users: 1, logout: 1, team: 1, teamYear: 1, payState: 1, payData: 1, payLock: 1 }, quiet = { data: 1, login: 1, password: 1, paySet: 1, payOpen: 1, payNext: 1 };
     if (p.action === 'data' && st.synced()) st.skipSync = true; // renewals were checked seconds ago: plain read, no lock
     else if (!reads[p.action]) {
       lock = LockService.getScriptLock();

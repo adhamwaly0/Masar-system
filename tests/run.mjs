@@ -140,6 +140,13 @@ t('custom user: only the sections and companies the admin opened', () => {
   run(admin, 'userSave', { isNew: true, username: 'mb2', role: 'member', dept: 'mb', person: 'B2', password: '12345', perms: { kpi: 0 }, scope: ['Rayhana'] }); const mb = st.user('mb2');
   assert.deepEqual([...run(mb, 'data').clients.map(c => c.brand)], ['Three']); bad(() => run(mb, 'kpi', { from: '2026-12-01', to: '2026-12-31' }), /مش مسموح/); bad(() => run(mb, 'requestSave', { clientId: 'MS-003', group: 'account', title: 'x', due: '2026-12-30' }), /مش موجود/);
 });
+t('salary months: keys, totals over several months, archive rows read back', () => {
+  assert.deepEqual(['December 2026', 'Jan 2027', '2027-03-01', 'x', ''].map(Core.monthKey), ['2026-12', '2027-01', '2027-03', '', '']); assert.equal(Core.monthNext('2026-12'), '2027-01'); assert.equal(Core.monthLabel('2027-09'), 'September 2027');
+  const P = (name, net, o) => ({ dept: 'SEO', row: 5, name, pos: 'Agent', basic: 3000, days: 30, earned: 3000, ach: null, cont: null, renew: null, comm: net - 3000, bonus: 0, ded: 0, net, notes: '', ...o });
+  const a = { month: 'December 2026', days: 30, people: [P('Mona', 3500), P('Ali', 2000, { days: 20, earned: 2000, comm: 0 })] }, b = { month: 'January 2027', days: 30, people: [P(' mona ', 4000)] };
+  const m = Core.payMerge([a, b]); assert.equal(m.length, 2); assert.deepEqual([m[0].net, m[0].m, m[0].days, m[1].miss, m[1].lost], [7500, 2, 60, 10, 1000]); assert.equal(Core.paySum(m).net, 9500); assert.equal(Core.paySum(m).m, 3);
+  const g = [Core.ARCH, ...Core.payRows(a, 'now'), ...Core.payRows(b, 'now')], r = Core.readArchive(g); assert.deepEqual(Object.keys(r), ['2026-12', '2027-01']); assert.equal(Core.paySum(r['2026-12'].people).net, 5500);
+});
 t('login: wrong passwords never lock the account, forced change, revoked sessions', () => {
   const st = MemStore(seed()), h = p => Api.handle(st, p); const u = { username: 'admin', name: 'A', role: 'admin', mustChange: true }; Api.setPw(st, u, 'temporary-pw'); st.saveUser(u);
   bad(() => h({ action: 'data' }), /سجّل/); bad(() => h({ action: 'login', username: 'admin', password: 'no' }), /غلط/); bad(() => h({ action: 'login', username: '__proto__', password: 'no' }), /غلط/);

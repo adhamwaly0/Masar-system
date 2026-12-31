@@ -316,11 +316,61 @@ var Core = (function () {
     });
     return out;
   }
-  function paySum(l) { var o = { n: l.length, basic: 0, earned: 0, comm: 0, bonus: 0, ded: 0, net: 0 }; l.forEach(function (p) { ['basic', 'earned', 'comm', 'bonus', 'ded', 'net'].forEach(function (k) { o[k] += p[k]; }); }); return o; }
+  /* months: the live file holds one month; closed months sit in the archive file, one row per month and employee */
+  var EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  function monthKey(v) { // 'December 2026', 'Dec 2026' or '2026-12…' to '2026-12'
+    var s = String(v === null || v === undefined ? '' : v).trim(), m = s.match(/^(\d{4})-(\d\d)/); if (m) return +m[2] >= 1 && +m[2] <= 12 ? m[1] + '-' + m[2] : '';
+    m = s.match(/^([a-z]{3,9})\.?[\s,-]+(\d{4})$/i); if (!m) return ''; var i = -1; EN.forEach(function (n, j) { if (n.toLowerCase().indexOf(m[1].toLowerCase()) === 0) i = j; });
+    return i < 0 ? '' : m[2] + '-' + ('0' + (i + 1)).slice(-2);
+  }
+  function monthLabel(k) { return EN[+k.slice(5) - 1] + ' ' + k.slice(0, 4); }
+  function monthNext(k) { var y = +k.slice(0, 4), m = +k.slice(5); return m === 12 ? (y + 1) + '-01' : y + '-' + ('0' + (m + 1)).slice(-2); }
+  var ARCH = ['Month', 'Days per Month', 'Department', 'Name', 'Position', 'Basic', 'Working Days', 'Earned Basic', 'Achievement %', 'Continuity', 'Renewal', 'Commission', 'Bonus Days', 'Bonus Value', 'Deduction Days', 'Deduction Value', 'Net Salary', 'Notes', 'Saved At'];
+  function payRows(d, at) {
+    return d.people.map(function (p) { return [d.month, d.days, p.dept, p.name, p.pos, p.basic, p.days, p.earned, p.ach, p.cont, p.renew, p.comm, p.bdays, p.bonus, p.ddays, p.ded, p.net, p.notes, at].map(function (v) { return v === null || v === undefined ? '' : v; }); });
+  }
+  function readArchive(grid) { // { '2026-12': { month, days, at, depts, people } }
+    var o = {}, col = {}, H = ((grid || [])[0] || []).map(norm); function c(n) { return H.indexOf(norm(n)); } for (var k in PAY) col[k] = c(PAY[k]);
+    var cm = c('Month'), cd = c('Department'), dd = c('Days per Month'), ca = c('Saved At'); if (cm < 0 || cd < 0) return o;
+    grid.slice(1).forEach(function (r, i) {
+      var key = monthKey(r[cm]); if (!key) return; var m = o[key] || (o[key] = { month: monthLabel(key), days: numOf(r[dd]) || 30, at: String(r[ca] || ''), depts: [], people: [] }), p = { dept: String(r[cd]).trim(), row: i + 2 };
+      for (var k in col) { var v = col[k] < 0 ? '' : r[col[k]]; p[k] = ['name', 'pos', 'notes'].indexOf(k) >= 0 ? (blank(v) ? '' : String(v).trim()) : numOf(v); }
+      ['basic', 'earned', 'comm', 'bonus', 'ded', 'net'].forEach(function (x) { p[x] = p[x] || 0; });
+      if (!m.depts.some(function (t) { return t.name === p.dept; })) m.depts.push({ name: p.dept, total: null, off: false }); m.people.push(p);
+    });
+    return o;
+  }
+  /* What to change on one department tab for a new month. v: values, f: formulas in R1C1 form ('' where typed).
+     Names, positions and basic pay stay. A column that is a formula on most rows gets it back where it was typed over; in the
+     others, typed amounts go, and a formula built on other cells stays without a number added at its end (=SUM(…)/2+200). */
+  function payReset(v, f) {
+    var hr = -1, ops = []; v.slice(0, 12).some(function (r, i) { var h = r.map(norm); if (h.indexOf(PAY.name) >= 0 && h.indexOf(PAY.net) >= 0) { hr = i; return true; } return false; });
+    if (hr < 0) return null; var H = v[hr].map(norm), nc = H.indexOf(PAY.name), n = v.length - hr - 1, named = 0; if (n < 1) return { row: hr + 2, n: 0, ops: [] };
+    for (var r = hr + 1; r < v.length; r++) if (!blank(v[r][nc])) named++;
+    ['days', 'earned', 'ach', 'cont', 'renew', 'comm', 'bdays', 'bonus', 'ddays', 'ded', 'net', 'notes'].forEach(function (k) {
+      var c = H.indexOf(PAY[k]); if (c < 0) return; var cnt = {}, best = '', set = [], i, x, y;
+      for (i = hr + 1; i < v.length; i++) if (f[i][c]) { cnt[f[i][c]] = (cnt[f[i][c]] || 0) + 1; if (!best || cnt[f[i][c]] > cnt[best]) best = f[i][c]; }
+      if (best && cnt[best] > 1 && cnt[best] * 2 > named) { for (i = hr + 1; i < v.length; i++) if (f[i][c] !== best && (f[i][c] || !blank(v[i][c]) || !blank(v[i][nc]))) set.push([i + 1, best]); if (set.length) ops.push({ col: c + 1, clear: false, set: set }); return; }
+      if (k === 'earned' || k === 'net') return;
+      var typed = false; for (i = hr + 1; i < v.length; i++) { x = f[i][c]; if (!x) { if (!blank(v[i][c])) typed = true; continue; } y = /R(\[|\d|C)/.test(x) ? x.replace(/[+-]\s*\d+(\.\d+)?\s*$/, '') : ''; if (y !== x) typed = true; if (y) set.push([i + 1, y]); }
+      if (typed) ops.push({ col: c + 1, clear: true, set: set });
+    });
+    return { row: hr + 2, n: n, ops: ops };
+  }
+  function payMerge(months) { // several months in one list: one entry per person and department, amounts added up
+    var by = {}, out = []; months.forEach(function (d) { d.people.forEach(function (p) {
+      var k = p.dept + '|' + (norm(p.name) || d.month + p.row), o = by[k], miss = p.basic && p.days !== null && p.days < d.days ? d.days - p.days : 0, lost = miss ? p.basic - p.earned : 0;
+      if (!o) { o = by[k] = { dept: p.dept, row: p.row, name: p.name, notes: '', ach: null, m: 0, miss: 0, lost: 0, days: null, cont: null, renew: null, earned: 0, comm: 0, bonus: 0, ded: 0, net: 0 }; out.push(o); }
+      o.pos = p.pos || o.pos || ''; o.basic = p.basic; o.m++; o.miss += miss; o.lost += lost; ['earned', 'comm', 'bonus', 'ded', 'net'].forEach(function (x) { o[x] += p[x]; }); ['days', 'cont', 'renew'].forEach(function (x) { if (p[x] !== null) o[x] = (o[x] || 0) + p[x]; });
+      if (months.length === 1) { o.ach = p.ach; o.notes = p.notes; }
+    }); });
+    return out;
+  }
+  function paySum(l) { var o = { n: l.length, m: l.reduce(function (a, p) { return a + (p.m || 1); }, 0), basic: 0, earned: 0, comm: 0, bonus: 0, ded: 0, net: 0 }; l.forEach(function (p) { ['basic', 'earned', 'comm', 'bonus', 'ded', 'net'].forEach(function (k) { o[k] += p[k]; }); }); return o; }
 
   return { F: F, FIELD: FIELD, GROUPS: GROUPS, DEPTS: DEPTS, KPIS: KPIS, KEYS: KEYS, DEFAULTS: DEFAULTS, groupOf: groupOf, isLead: isLead,
     addDays: addDays, addMonths: addMonths, diffDays: diffDays, parseDate: parseDate, isExample: isExample, endOf: endOf, pkg: pkg, live: live, norm: norm,
-    MODS: MODS, VIEW: VIEW, lvl: lvl, TASK_TYPES: TASK_TYPES, TASK_MONTHS: TASK_MONTHS, TASK_YEAR: TASK_YEAR, readLists: readLists, readTasks: readTasks, filledTask: filled, taskSum: taskSum, taskMonth: taskMonth, readPay: readPay, paySum: paySum, ATT: ATT, parseTime: parseTime, attType: attType, staff: staff, readAtt: readAtt, isOff: isOff, attDays: attDays, attHours: attHours, attSum: attSum, IH: IH,
+    MODS: MODS, VIEW: VIEW, lvl: lvl, TASK_TYPES: TASK_TYPES, TASK_MONTHS: TASK_MONTHS, TASK_YEAR: TASK_YEAR, readLists: readLists, readTasks: readTasks, filledTask: filled, taskSum: taskSum, taskMonth: taskMonth, readPay: readPay, paySum: paySum, monthKey: monthKey, monthLabel: monthLabel, monthNext: monthNext, ARCH: ARCH, payRows: payRows, readArchive: readArchive, payReset: payReset, payMerge: payMerge, ATT: ATT, parseTime: parseTime, attType: attType, staff: staff, readAtt: readAtt, isOff: isOff, attDays: attDays, attHours: attHours, attSum: attSum, IH: IH,
     settings: settings, grade: grade, points: points, renewalItems: renewalItems, tally: tally, people: people, kpi: kpi };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

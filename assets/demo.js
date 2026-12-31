@@ -44,10 +44,16 @@ function demoSeed() {
     return { lists: lists, months: months };
   }
   db.teams = { graphic: teamDemo(['جرافيك 1', 'جرافيك 2', 'جرافيك 3', 'جرافيك 4', 'جرافيك 5'], 34, 2), motion: teamDemo(['موشن 1', 'موشن 2', 'موشن 3'], 15, 5) };
-  db.pay = [{ name: 'Summary', v: [[''], ['', 'Month', 'Days per Month'], ['', 'شهر تجريبي', 30]] }].concat(['Media', 'Social', 'SEO', 'Graphic', 'Operation'].map(function (dep, a) {
+  db.pay = [{ name: 'Summary', v: [[''], ['', 'Month', 'Days per Month'], ['', Core.monthLabel(today.slice(0, 7)), 30]] }].concat(['Media', 'Social', 'SEO', 'Graphic', 'Operation'].map(function (dep, a) {
     var rows = []; for (var i = 0; i < 4 + (a * 3) % 5; i++) { var b = 5000 + ((i * 3 + a) % 7) * 1000 + (i ? 0 : 6000), days = i === 3 && a % 2 ? 24 : 30, e = Math.round(b / 30 * days), c = dep === 'Graphic' ? 0 : Math.round(b * ((i + a) % 5) / 10), bo = i % 4 === 2 ? 500 : 0, de = i % 5 === 3 ? 300 : 0; rows.push([i + 1, 'موظف ' + (a * 10 + i + 1), i ? 'Agent' : 'Team Leader', b, days, e, c, '', bo, '', de, e + c + bo - de, '']); }
     var net = rows.reduce(function (x, r) { return x + r[11]; }, 0);
     return { name: dep, v: [[''], ['', 'Month', 'Headcount', 'Total Net'], ['', '', rows.length, net], ['#', 'Name', 'Position', 'Basic', 'Working Days', 'Earned Basic', 'Commission', 'Bonus Days', 'Bonus Value', 'Deduction Days', 'Deduction Value', 'Net Salary', 'Notes']].concat(rows) }; }));
+  // four closed months before the open one, with small made-up differences
+  var open_ = Core.readPay(db.pay); db.payArch = [Core.ARCH];
+  [4, 3, 2, 1].forEach(function (b) {
+    var d = JSON.parse(JSON.stringify(open_)); d.month = Core.monthLabel(M(today.slice(0, 7) + '-01', -b).slice(0, 7)); d.people = d.people.filter(function (p, i) { return (i + b) % 11; });
+    d.people.forEach(function (p, i) { p.comm = p.comm ? p.comm + ((i * 3 + b * 5) % 7 - 3) * 100 : 0; if (b > 2 && i % 6 === 0) { p.basic -= 500; p.earned -= 500; } p.net = p.earned + p.comm + p.bonus - p.ded; }); db.payArch = db.payArch.concat(Core.payRows(d, today));
+  });
   db.payOwner = 'demo-admin'; db.payPw = { salt: 'd', hash: 'd:demo1234', ver: 1 };
   return db;
 }
