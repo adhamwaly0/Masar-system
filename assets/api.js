@@ -119,7 +119,7 @@ var Api = (function () {
   }
 
   function publicUser(u) { return { username: u.username, name: u.name, role: u.role, dept: u.dept || '', person: u.person || '', perms: u.perms || null, scope: u.scope || 'own', active: u.active !== false, mustChange: !!u.mustChange }; }
-  function strong(p) { need(String(p || '').length >= 5, 'الباسورد لازم يكون 5 حروف أو أرقام على الأقل'); need(String(p).length <= 200, 'الباسورد طويل زيادة'); }
+  function strong(p) { need(String(p || '').length >= 4, 'الباسورد لازم يكون 4 حروف أو أرقام على الأقل'); need(String(p).length <= 200, 'الباسورد طويل زيادة'); }
   function setPw(st, u, p) { u.salt = st.uid(); u.hash = st.hash(p, u.salt); u.ver = (u.ver || 0) + 1; }
 
   var H = {
