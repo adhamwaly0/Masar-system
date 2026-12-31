@@ -55,6 +55,7 @@
 
   /* ---------- login ---------- */
   function login(msg) {
+    payOff(); S.tm = null;
     var api = apiUrl();
     $('#app').innerHTML = '<div class="gate"><div class="gate-brand"><img src="assets/logo-white.svg" alt="Massar Group"><p dir="ltr" lang="en">Technical System</p></div><div class="gate-form">' +
       (api ? '<form data-form="login"><h1>تسجيل الدخول</h1>' + (msg ? '<p class="err">' + h(msg) + '</p>' : '') + '<label>اليوزر<input name="username" dir="ltr" autocomplete="username" required></label><label>الباسورد<input name="password" type="password" dir="ltr" autocomplete="current-password" required></label><button class="btn">دخول</button></form>'
@@ -70,8 +71,8 @@
 
   /* ---------- shell ---------- */
   function nav() {
-    var L = { home: ['الداش بورد', 'house'], clients: ['العملاء', 'users'], requests: ['الطلبات', 'message-square-text'], renewals: ['التجديدات', 'repeat'], inhouse: ['الإن هاوس', 'building-2'], attendance: ['الحضور', 'calendar-check-2'], kpi: [lead() ? 'KPI الفريق' : 'الـ KPI بتاعي', 'chart-no-axes-column'] };
-    return Object.keys(L).filter(function (k) { return k === 'home' || can(k, 1); }).map(function (k) { return [k].concat(L[k]); });
+    var L = { home: ['الداش بورد', 'house'], clients: ['العملاء', 'users'], requests: ['الطلبات', 'message-square-text'], renewals: ['التجديدات', 'repeat'], inhouse: ['الإن هاوس', 'building-2'], attendance: ['الحضور', 'calendar-check-2'], kpi: [lead() ? 'KPI الفريق' : 'الـ KPI بتاعي', 'chart-no-axes-column'], graphic: ['الجرافيك'], motion: ['الموشن'], pay: ['المرتبات'] }, tb = S.data.teams || [];
+    return Object.keys(L).filter(function (k) { return k === 'home' || (k === 'pay' ? S.data.pay : Core.VIEW[k] ? tb.indexOf(k) >= 0 && can(k, 1) : can(k, 1)); }).map(function (k) { return [k].concat(L[k]); });
   }
   function tools() { return admin() ? [['import', 'رفع شيت عملاء', 'upload'], ['users', 'اليوزرات والصلاحيات', 'user-cog'], ['settings', 'الإعدادات', 'sliders-horizontal']] : []; }
   function role(me) { return me.role === 'admin' ? 'إدارة · صلاحية كاملة' : me.dept ? Core.FIELD[me.dept].label : 'صلاحيات مخصصة'; }
@@ -349,6 +350,129 @@
     return '<section class="panel s6"><h2>بيانات ناقصة في الشيت</h2>' + (x.length ? '<ul class="gaps">' + x.join('') + '</ul>' : empty('البيانات الأساسية كاملة.')) + '</section>';
   }
 
+  /* ---------- graphic and motion: tasks and points from the team's own sheet ---------- */
+  var TEAM = { graphic: ['الجرافيك', 'المصمم'], motion: ['الموشن', 'الموشن ديزاينر'] }, TYPE_AR = { Private: 'برايفت', 'Drop Shipping': 'دروب شيبنج', Oman: 'عمان' };
+  function n2(v) { return '<bdi class="num">' + (Math.round((v || 0) * 100) / 100).toLocaleString('en-US') + '</bdi>'; }
+  function money(v) { return '<bdi class="num">' + Math.round(v || 0).toLocaleString('en-US') + '</bdi>'; }
+  function share(a, b) { return b ? a / b * 100 : 0; }
+  function tm(t) { S.tm = S.tm || {}; return S.tm[t] || (S.tm[t] = { m: '', type: '', who: '', st: '', q: '', data: null, year: null }); }
+  function loadTeam(t) {
+    var x = tm(t), m = x.m, k = t + m; if (x.loading === k) return Promise.resolve(); x.loading = k; x.err = '';
+    return call('team', { team: t, m: m }).then(function (r) {
+      if (x.m !== m) return; x.data = r; x.m = r.m; if (S.view === t) render();
+      return call('teamYear', { team: t }).then(function (y) { x.year = y; if (S.view === t && !$('#dlg').open) render(); });
+    }).catch(function (e) { x.err = e.message; if (S.view === t && S.data) { if (x.data) toast(e.message, true); else render(); } }).finally(function () { if (x.loading === k) x.loading = ''; });
+  }
+  function teamTasks(t) { var x = tm(t); return x.data.tasks.filter(function (r) { return !x.type || r.type === x.type; }); }
+  function taskState(r) { return r.done ? tag('خلص', 'ok') : r.late ? tag('متأخر', 'bad') : r.part ? tag('خلص جزء', 'info') : tag('شغال', 'mute'); }
+  function teamPeople(t, l) { // everyone in the sheet's list, then any name found on a task only
+    var d = tm(t).data, names = d.people.slice(); l.forEach(function (r) { if (r.who && names.indexOf(r.who) < 0) names.push(r.who); });
+    return names.map(function (p) { var s = Core.taskSum(l.filter(function (r) { return r.who === p; })); s.p = p; s.out = d.people.indexOf(p) < 0; return s; });
+  }
+  function monthCols(list, now, tip) { // one bar per month
+    var max = Math.max.apply(null, list.concat(0)); if (!max) return empty('الرسم هيظهر أول ما يبقى فيه تاسكات متعلّم عليها Done.');
+    return '<div class="cols yr">' + list.map(function (v, i) { return '<div class="col' + (i === now ? ' on' : '') + '" tabindex="0" data-tip="' + h(MONTHS[i] + '\n' + tip(i)) + '"><b>' + (v ? n2(v) : '') + '</b><div class="plot">' + (v ? '<i style="height:' + v / max * 100 + '%"></i>' : '') + '</div><footer>' + MONTHS[i] + '</footer></div>'; }).join('') + '</div>';
+  }
+  function split(title, rows, total, foot) { // name, bar, value
+    var max = Math.max.apply(null, rows.map(function (r) { return r[1]; }).concat(1));
+    return '<section class="panel"><h2>' + title + '</h2>' + rows.map(function (r) { return '<div class="mrow wide3" data-tip="' + h(r[2] || r[0]) + '"><span>' + h(r[0]) + '</span><span class="bar"><i style="width:' + r[1] / max * 100 + '%"></i></span><span>' + (r[3] || n2(r[1])) + '</span></div>'; }).join('') + (rows.length ? '' : empty('لسه مفيش بيانات.')) + (foot ? '<p class="note">' + foot + '</p>' : '') + '</section>';
+  }
+  function countBy(l, f) { var o = {}; l.forEach(function (r) { var k = f(r); if (k) (o[k] = o[k] || []).push(r); }); return Object.keys(o).map(function (k) { return [k, o[k]]; }).sort(function (a, b) { return b[1].length - a[1].length; }); }
+  function kindRows(l, n) { return countBy(l, function (r) { return r.forum; }).slice(0, n).map(function (g) { var s = Core.taskSum(g[1]); return [g[0], s.tasks, g[0] + ': ' + s.tasks + ' تاسك، خلص ' + s.done + '، ' + Math.round(s.kpi * 100) / 100 + ' نقطة']; }); }
+  function teamView(t) {
+    var x = tm(t), T = TEAM[t]; if (!x.data && !x.err) loadTeam(t);
+    if (!x.data) return head(T[0]) + '<section class="panel">' + empty(x.err ? h(x.err) + ' <button class="link" data-act="tload">جرّب تاني</button>' : 'بيقرا الشيت…') + '</section>';
+    var d = x.data, l = teamTasks(t), s = Core.taskSum(l), ppl = teamPeople(t, l), top = Math.max.apply(null, ppl.map(function (p) { return p.kpi; }).concat(0)), mon = {}; MONTHS.forEach(function (m, i) { mon[i] = m + ' ' + Core.TASK_YEAR; });
+    function tile(v, label, n, icon, sub) { return '<button data-act="tst" data-v="' + v + '"><span class="th"><span>' + label + '</span><i class="ic">' + ico(icon) + '</i></span><strong class="num">' + n + '</strong><small>' + sub + '</small></button>'; }
+    var gaps = [['who', 'من غير اسم ' + T[1]], ['forum', 'من غير نوع الشغل (Forum)، فمبيتحسبلهاش نقاط'], ['factor', 'نوعها ملوش Factor 1 في شيت القوايم، فمتحسبتش'], ['date', 'من غير تاريخ، فمش هيبان تأخيرها']].map(function (g) { var n = l.filter(function (r) { return r.gap.indexOf(g[0]) >= 0; }).length; return n ? '<li><button class="link" data-act="tst" data-v="gap:' + g[0] + '"><bdi class="num">' + n + '</bdi> تاسك</button> ' + g[1] + '</li>' : ''; }).join('');
+    var out = head(T[0], '<select data-ch="tmonth" aria-label="الشهر">' + opts(Object.keys(mon), d.m, undefined, mon) + '</select><select data-ch="ttype" aria-label="النوع">' + opts(Core.TASK_TYPES, x.type, 'كل الأنواع', TYPE_AR) + '</select><button class="btn ghost" data-act="tcsv">نزّل الـ KPI</button>' + (d.urls[0] ? '<a class="btn ghost" target="_blank" rel="noopener" href="' + h(d.urls[0]) + '">شيت التاسكات</a><a class="btn ghost" target="_blank" rel="noopener" href="' + h(d.urls[1]) + '">القوايم والنقاط</a>' : ''), 'من شيت الفريق مباشرة · آخر قراية ' + '<bdi class="num">' + h(d.at.slice(11)) + '</bdi>');
+    out += '<div class="dash"><section class="panel s12 tiles four">' + tile('done', 'نقاط الـ KPI', n2(s.kpi), 'chart-no-axes-column', '<span class="chip">تاسكات Done بس</span>') + tile('', 'كل التاسكات', s.tasks, 'sheet', s.tasks ? 'خلص ' + pct(share(s.done, s.tasks)) : 'الشهر ده لسه فاضي') + tile('open', 'لسه مخلصش', s.tasks - s.done, 'hourglass', n2(s.wait) + ' نقطة مستنية') + tile('late', 'متأخر', s.late, 'clock', 'عدّى الـ Dead Line ومش Done') + '</section>';
+    out += '<section class="panel s8"><h2>KPI الفريق</h2><div class="scroll"><table><thead><tr><th>' + T[1] + '</th>' + Core.TASK_TYPES.filter(function (k) { return !x.type || k === x.type; }).map(function (k) { return '<th>' + TYPE_AR[k] + '</th>'; }).join('') + '<th>إجمالي النقاط</th><th>التاسكات</th><th>خلص</th><th>متأخر</th></tr></thead><tbody>' + ppl.map(function (p) {
+      return '<tr data-act="tperson" data-v="' + h(p.p) + '" tabindex="0"><td><b><bdi>' + h(p.p) + '</bdi></b>' + (p.out ? '<small>مش في قايمة الأسماء</small>' : '') + '</td>' + Core.TASK_TYPES.filter(function (k) { return !x.type || k === x.type; }).map(function (k) { return '<td>' + (p.by[k] ? n2(p.by[k]) : '<span class="nil">0</span>') + '</td>'; }).join('') + '<td style="width:26%"><span class="barrow"><span class="bar"><i style="width:' + share(p.kpi, top) + '%"></i></span><b>' + n2(p.kpi) + '</b></span></td><td class="num">' + p.tasks + '</td><td class="num">' + p.done + '</td><td>' + (p.late ? tag(String(p.late), 'bad') : '<span class="nil">0</span>') + '</td></tr>'; }).join('') + '</tbody></table></div><p class="note">النقاط = No × Factor 1 × Factor 2، زي شيت الـ KPI بالظبط. مفيش تارجت متسجل في الشيت، فالأرقام نقاط مش نسبة.</p></section>';
+    out += '<div class="stack s4">' + split('النقاط حسب النوع', Core.TASK_TYPES.map(function (k) { var c = Core.taskSum(d.tasks.filter(function (r) { return r.type === k; })); return [TYPE_AR[k], c.kpi, TYPE_AR[k] + ': ' + c.tasks + ' تاسك، خلص ' + c.done]; })) + split('أكتر أنواع الشغل', kindRows(l, 6)) + '</div>';
+    out += '<section class="panel s8"><h2>النقاط شهر بشهر</h2><p class="dim">كل الأنواع، سنة ' + Core.TASK_YEAR + '</p><div class="inset chart">' + (x.year ? monthCols(x.year.months.map(function (m) { return m.kpi; }), d.m, function (i) { var m = x.year.months[i]; return m.kpi + ' نقطة\n' + m.done + ' خلص من ' + m.tasks; }) : empty('بيحسب…')) + '</div></section>';
+    out += '<div class="stack s4">' + split('أكتر العملاء شغل', countBy(l, function (r) { return r.client; }).slice(0, 7).map(function (g) { return [g[0], g[1].length, g[0] + ': ' + g[1].length + ' تاسك']; })) + (gaps ? '<section class="panel"><h2>بيانات ناقصة</h2><ul class="gaps">' + gaps + '</ul></section>' : '') + '</div></div>';
+    return out + '<div id="tlist">' + taskList(t, l) + '</div>';
+  }
+  function taskList(t, l) {
+    var x = tm(t), T = TEAM[t], q = Core.norm(x.q), names = teamPeople(t, l).map(function (p) { return p.p; }), gap = x.st.indexOf('gap:') === 0 ? x.st.slice(4) : '';
+    var f = l.filter(function (r) { return (!x.who || r.who === x.who) && (!x.st || (gap ? r.gap.indexOf(gap) >= 0 : x.st === 'done' ? r.done : x.st === 'open' ? !r.done : x.st === 'late' ? r.late : true)) && (!q || [r.client, r.company, r.forum, r.by, r.notes, r.who].some(function (v) { return Core.norm(v).indexOf(q) >= 0; })); }).sort(function (a, b) { return a.done - b.done || b.late - a.late || (a.due || '9') .localeCompare(b.due || '9') || a.row - b.row; });
+    var states = { done: 'خلص', open: 'لسه مخلصش', late: 'متأخر' }; if (gap) states[x.st] = 'بيانات ناقصة';
+    return '<section class="panel gapt"><div class="phead"><h2>التاسكات <span class="nil num">' + f.length + '</span></h2><div class="filters flat"><input id="tq" type="search" data-in="tq" placeholder="دوّر بالعميل أو النوع" value="' + h(x.q) + '"><select data-ch="twho" aria-label="' + T[1] + '">' + opts(names, x.who, 'كل الفريق') + '</select><select data-ch="tstate" aria-label="الحالة">' + opts(Object.keys(states), x.st, 'كل الحالات', states) + '</select></div></div>' + (f.length ? '<div class="scroll"><table><thead><tr><th>العميل</th><th>' + T[1] + '</th><th>نوع الشغل</th><th>النوع</th><th>التاريخ</th><th>آخر ميعاد</th><th>النقاط</th><th>الحالة</th></tr></thead><tbody>' + f.slice(0, x.all ? 5000 : 100).map(function (r) {
+      return '<tr data-act="ttask" data-v="' + r.row + '" tabindex="0"><td class="wrap"><b><bdi>' + (h(r.client) || '<span class="nil">من غير عميل</span>') + '</bdi></b><small>' + h([r.company, r.by && 'طلبها ' + r.by].filter(Boolean).join(' · ')) + '</small></td><td><bdi>' + (h(r.who) || '<span class="nil">مش متوزع</span>') + '</bdi></td><td><bdi>' + (h(r.forum) || '<span class="nil">ناقص</span>') + '</bdi></td><td>' + h(TYPE_AR[r.type] || r.type) + '</td><td>' + (dt(r.date) || '<span class="nil">ناقص</span>') + '</td><td>' + (dt(r.due) || '<span class="nil">—</span>') + '</td><td>' + (r.kpi === null ? '<span class="nil">ناقص</span>' : n2(r.kpi)) + '</td><td>' + taskState(r) + '</td></tr>'; }).join('') + '</tbody></table></div>' + (f.length > 100 && !x.all ? '<p class="note"><button class="link" data-act="tall">اعرض كل الـ ' + f.length + '</button></p>' : '') : empty(l.length ? 'مفيش تاسكات بالفلتر ده.' : 'مفيش تاسكات في الشهر ده لسه. أول ما حد يكتب تاسك في الشيت هيظهر هنا.')) + '</section>';
+  }
+  function showTask(row) {
+    var r = tm(S.view).data.tasks.filter(function (x) { return x.row === +row; })[0]; if (!r) return;
+    var ll = [['link', 'لينك التاسك'], ['folder', 'فولدر التسليم'], ['site', 'موقع العميل']].map(function (k) { return url(r[k[0]]) ? '<a class="btn ghost" target="_blank" rel="noopener noreferrer" href="' + h(r[k[0]]) + '">' + k[1] + '</a>' : ''; }).join('');
+    var calc = r.kpi === null ? 'ناقص' : n2(r.kpi) + (r.f1 !== null ? '<small dir="ltr">Factor 1: ' + n2(r.f1) + (r.no !== null ? ' · No: ' + n2(r.no) : '') + (r.f2 !== null ? ' · Factor 2: ' + n2(r.f2) : '') + '</small>' : '');
+    open('<h2><bdi>' + (h(r.client) || 'من غير عميل') + '</bdi></h2><p class="sub">صف <bdi class="num">' + r.row + '</bdi> في الشيت ' + taskState(r) + '</p>' + (ll ? '<div class="actions">' + ll + '</div>' : '') + '<dl>' + [[TEAM[S.view][1], h(r.who)], ['نوع الشغل', h(r.forum)], ['النقاط', calc], ['النوع', h(TYPE_AR[r.type] || r.type)], ['الشركة', h(r.company)], ['اللي طلبها', h(r.by)], ['التاريخ', dt(r.date)], ['Dead Line', h(r.dl)], ['آخر ميعاد', dt(r.due)], ['الأولوية', h(r.prio)], ['المقاس', h(r.size)], ['القسم', h(r.dept)], ['خلص جزء', r.part ? 'أيوه' : 'لأ'], ['agree', r.agree ? 'أيوه' : 'لأ']].filter(function (k) { return k[1]; }).map(function (k) { return '<div><dt>' + k[0] + '</dt><dd><bdi>' + k[1] + '</bdi></dd></div>'; }).join('') + (r.notes ? '<div class="wide"><dt>ملاحظات</dt><dd class="pre">' + h(r.notes) + '</dd></div>' : '') + '</dl><p class="note">التعديل من الشيت نفسه، وهيظهر هنا لوحده.</p>', 'drawer');
+  }
+  function showMate(p) {
+    var x = tm(S.view), l = x.data.tasks.filter(function (r) { return r.who === p; }), s = Core.taskSum(l), all = Core.taskSum(x.data.tasks), y = x.year;
+    open('<h2><bdi>' + h(p) + '</bdi></h2><p class="sub">' + TEAM[S.view][0] + ' · ' + MONTHS[x.data.m] + ' ' + Core.TASK_YEAR + '</p><div class="scorebox"><strong>' + n2(s.kpi) + '</strong><span>نقطة<small>' + pct(share(s.kpi, all.kpi)) + ' من نقاط الفريق</small></span></div><div class="sum"><span><strong class="num">' + s.tasks + '</strong> تاسك</span><span><strong class="num">' + s.done + '</strong> خلص</span><span><strong class="num">' + s.late + '</strong> متأخر</span><span><strong>' + n2(s.wait) + '</strong> نقطة مستنية</span></div>' +
+      (y ? '<h3>النقاط شهر بشهر</h3><div class="inset chart">' + monthCols(y.months.map(function (m) { return m.who[p] || 0; }), x.data.m, function (i) { return (y.months[i].who[p] || 0) + ' نقطة'; }) + '</div>' : '') + split('نوع الشغل', kindRows(l, 12)) + '<div class="actions"><button class="btn" data-act="tmine" data-v="' + h(p) + '">شوف التاسكات</button></div>', 'drawer');
+  }
+
+  /* ---------- salaries ---------- */
+  function P() { return S.pay || (S.pay = { q: '', dept: '', pos: '' }); }
+  function payOff() { var k = S.pay && S.pay.key; if (S.pay) clearTimeout(S.pay.timer); S.pay = null; return k; }
+  function loadPay() {
+    var x = P(); if (x.loading) return Promise.resolve(); x.loading = true; x.err = '';
+    return (x.key ? call('payData', { key: x.key }).then(function (r) { x.data = r; }) : call('payState').then(function (r) { x.state = r; }))
+      .catch(function (e) { if (e.code === 'pay') { payOff(); x = P(); } else { x.err = e.message; if (x.data) toast(e.message, true); } }).finally(function () { x.loading = false; if (S.view === 'pay' && S.data && !$('#dlg').open) render(); });
+  }
+  function payIn(r) { var x = payOff(); x = P(); x.key = r.key; x.timer = setTimeout(function () { payOff(); if (S.view === 'pay') { close(); render(); } }, 30 * 60000); return loadPay(); }
+  function payGate(x) {
+    var st = x.state;
+    if (!st) return '<section class="panel">' + empty(x.err ? h(x.err) + ' <button class="link" data-act="payload">جرّب تاني</button>' : 'لحظة…') + '</section>';
+    if (!st.ready) return '<section class="panel">' + empty('شيت المرتبات لسه مش مربوط بالسيرفر.') + '</section>';
+    return '<section class="panel lockbox"><i class="ic">' + ico('key-round') + '</i>' + (st.set ? '<h2>القسم ده مقفول بباسورد</h2><p class="dim">بيفضل مفتوح نص ساعة وبعدها بيتقفل لوحده.</p>' + (st.wait ? '<p class="err">اتكتب غلط 5 مرات. جرّب تاني بعد <bdi class="num">' + st.wait + '</bdi> دقيقة.</p>' : '') + (S.demo ? '<p class="note">في التجربة الباسورد: <bdi>demo1234</bdi></p>' : '') + '<form data-form="payopen"><label>باسورد المرتبات<input name="password" type="password" dir="ltr" autocomplete="off" required></label><button class="btn">افتح</button></form>'
+      : '<h2>اعمل باسورد للمرتبات</h2><p class="dim">غير باسورد الدخول، ومحدش يقدر يشوف القسم من غيره.</p>' + payForm()) + '</section>';
+  }
+  function payForm(change) { return '<form data-form="payset"><label>' + (change ? 'باسورد المرتبات الحالي' : 'باسورد الدخول بتاعك') + '<input name="old" type="password" dir="ltr" autocomplete="off" required></label><label>باسورد المرتبات الجديد (8 على الأقل)<input name="next" type="password" dir="ltr" autocomplete="new-password" minlength="8" required></label><label>اكتبه تاني<input name="again" type="password" dir="ltr" autocomplete="new-password" minlength="8" required></label><button class="btn">حفظ</button></form>'; }
+  function payView() {
+    var x = P(), d = x.data; if (!d) { if (!x.loading && !x.err && !x.state) loadPay(); return head('المرتبات') + payGate(x); }
+    var A = d.people, s = Core.paySum(A), byD = d.depts.map(function (t) { var o = Core.paySum(A.filter(function (p) { return p.dept === t.name; })); o.name = t.name; o.off = t.off; return o; }).sort(function (a, b) { return b.net - a.net; }), maxD = Math.max.apply(null, byD.map(function (o) { return o.net; }).concat(1));
+    function tile(label, n, icon, sub) { return '<div><span class="th"><span>' + label + '</span><i class="ic">' + ico(icon) + '</i></span><strong class="num">' + n + '</strong><small>' + sub + '</small></div>'; }
+    var out = head('المرتبات', (d.url ? '<a class="btn ghost" target="_blank" rel="noopener" href="' + h(d.url) + '">افتح الشيت</a>' : '') + '<button class="btn ghost" data-act="paypw">تغيير الباسورد</button><button class="btn" data-act="paylock">اقفل القسم</button>', '<bdi>' + h(d.month) + '</bdi> · آخر قراية <bdi class="num">' + h(d.at.slice(11)) + '</bdi>');
+    out += '<div class="dash"><section class="panel s12 tiles four">' + tile('إجمالي الصافي', money(s.net), 'chart-no-axes-column', '<span class="chip">جنيه</span>') + tile('عدد الموظفين', s.n, 'users', 'متوسط الصافي ' + money(s.n ? s.net / s.n : 0)) + tile('عمولات وبونص', money(s.comm + s.bonus), 'plus', pct(share(s.comm + s.bonus, s.net)) + ' من الصافي') + tile('خصومات', money(s.ded), 'triangle-alert', A.filter(function (p) { return p.ded; }).length + ' موظف') + '</section>';
+    out += '<section class="panel s8"><h2>الأقسام</h2><div class="scroll"><table><thead><tr><th>القسم</th><th>العدد</th><th>الأساسي المستحق</th><th>عمولات</th><th>بونص</th><th>خصومات</th><th>الصافي</th><th>المتوسط</th></tr></thead><tbody>' + byD.map(function (o) { return '<tr data-act="paydept" data-v="' + h(o.name) + '" tabindex="0"><td><b><bdi>' + h(o.name) + '</bdi></b>' + (o.off ? '<small class="late">الإجمالي في الشيت مختلف</small>' : '') + '</td><td class="num">' + o.n + '</td><td>' + money(o.earned) + '</td><td>' + money(o.comm) + '</td><td>' + money(o.bonus) + '</td><td>' + money(o.ded) + '</td><td style="width:24%"><span class="barrow" style="grid-template-columns:1fr 66px"><span class="bar"><i style="width:' + share(o.net, maxD) + '%"></i></span><b>' + money(o.net) + '</b></span></td><td>' + money(o.n ? o.net / o.n : 0) + '</td></tr>'; }).join('') + '</tbody></table></div></section>';
+    out += '<div class="stack s4">' + split('الصافي بيتكون من إيه', [['الأساسي المستحق', s.earned, 0, money(s.earned)], ['العمولات', s.comm, 0, money(s.comm)], ['البونص', s.bonus, 0, money(s.bonus)], ['الخصومات (بتتطرح)', s.ded, 0, money(s.ded)]]) + split('الصافي حسب المستوى', countBy(A, function (p) { return p.pos || 'من غير مستوى'; }).map(function (g) { var o = Core.paySum(g[1]); return [g[0] + ' (' + o.n + ')', o.net, g[0] + ': ' + o.n + ' موظف\nمتوسط الصافي ' + Math.round(o.net / o.n).toLocaleString('en-US'), money(o.net)]; })) + '</div></div>';
+    return out + '<h2 class="part">التحليل</h2><div class="dash">' + payFacts(d, s, byD) + payBands(A) + payTop(A) + '</div>' + payList(d);
+  }
+  function payFacts(d, s, byD) {
+    var A = d.people, L = [], G = [], add = function (t, sub) { L.push('<li>' + t + (sub ? '<small>' + sub + '</small>' : '') + '</li>'); }, D = byD.filter(function (o) { return o.n && o.net; }), B = function (v) { return '<b><bdi>' + h(v) + '</bdi></b>'; };
+    if (D[0]) add('أكبر قسم تكلفة ' + B(D[0].name) + ': ' + pct(share(D[0].net, s.net)) + ' من الصافي و' + pct(share(D[0].n, s.n)) + ' من الموظفين', D.length > 2 ? 'أكبر 3 أقسام مع بعض ' + pct(share(D[0].net + D[1].net + D[2].net, s.net)) + ' من الصافي' : '');
+    var av = D.slice().sort(function (a, b) { return b.net / b.n - a.net / a.n; }); if (av.length > 1) add('أعلى متوسط صافي في ' + B(av[0].name) + ' (' + money(av[0].net / av[0].n) + ') وأقل متوسط في ' + B(av[av.length - 1].name) + ' (' + money(av[av.length - 1].net / av[av.length - 1].n) + ')');
+    var cm = D.filter(function (o) { return o.comm && o.earned; }).sort(function (a, b) { return b.comm / b.earned - a.comm / a.earned; }); if (cm[0]) add('أعلى عمولة بالنسبة للأساسي في ' + B(cm[0].name) + ': ' + pct(share(cm[0].comm, cm[0].earned)), 'أقسام من غير عمولات الشهر ده: ' + (h(D.filter(function (o) { return !o.comm; }).map(function (o) { return o.name; }).join('، ')) || 'مفيش'));
+    var ld = A.filter(function (p) { return p.pos && Core.norm(p.pos) !== 'agent'; }); if (ld.length) add('القيادات (Team Leader و Head) ' + ld.length + ' من ' + s.n + '، وبياخدوا ' + pct(share(Core.paySum(ld).net, s.net)) + ' من الصافي');
+    var top = A.slice().sort(function (a, b) { return b.net - a.net; }).slice(0, 10); if (A.length > 20) add('أعلى 10 مرتبات ' + pct(share(Core.paySum(top).net, s.net)) + ' من الصافي');
+    var sh = A.filter(function (p) { return p.basic && p.days !== null && p.days < d.days; }); if (sh.length) add('<bdi class="num">' + sh.length + '</bdi> موظف اشتغلوا أقل من ' + d.days + ' يوم، والفرق ' + money(sh.reduce(function (a, p) { return a + p.basic - p.earned; }, 0)) + ' جنيه', h(sh.slice(0, 6).map(function (p) { return p.name + ' (' + p.days + ')'; }).join('، ')) + (sh.length > 6 ? '…' : ''));
+    var dd = A.filter(function (p) { return p.ded; }).sort(function (a, b) { return b.ded - a.ded; }); if (dd.length) add('الخصومات على ' + dd.length + ' موظف، أكبرها ' + B(dd[0].name) + ' (' + money(dd[0].ded) + ')');
+    function gap(t, l) { if (l.length) G.push('<li><b class="num">' + l.length + '</b> ' + t + '<small>' + h(l.slice(0, 6).map(function (p) { return (p.name || 'صف ' + p.row) + ' (' + p.dept + ')'; }).join('، ')) + (l.length > 6 ? '…' : '') + '</small></li>'); }
+    gap('من غير أساسي', A.filter(function (p) { return !p.basic; })); gap('من غير مستوى وظيفي', A.filter(function (p) { return !p.pos; })); gap('الصافي بتاعهم بالسالب', A.filter(function (p) { return p.net < 0; }));
+    var seen = {}; A.forEach(function (p) { var k = Core.norm(p.name); if (k) (seen[k] = seen[k] || []).push(p); }); gap('اسم متكرر في أكتر من صف', [].concat.apply([], Object.keys(seen).filter(function (k) { return seen[k].length > 1; }).map(function (k) { return seen[k]; })));
+    d.depts.filter(function (t) { return t.off; }).forEach(function (t) { G.push('<li>إجمالي ' + B(t.name) + ' المكتوب في الشيت مختلف عن مجموع الصفوف</li>'); });
+    return '<section class="panel s6"><h2>أهم الملاحظات</h2><ul class="gaps">' + (L.join('') || '<li>لسه مفيش بيانات كفاية.</li>') + '</ul></section><section class="panel s6"><h2>محتاج مراجعة في الشيت</h2>' + (G.length ? '<ul class="gaps">' + G.join('') + '</ul>' : empty('البيانات كاملة.')) + '</section>';
+  }
+  function payBands(A) {
+    var E = [0, 5000, 7500, 10000, 15000, 20000, Infinity], T = E.slice(0, 6).map(function (a, i) { return i === 5 ? '20 ألف وأكتر' : i ? (a / 1000) + ' لـ ' + E[i + 1] / 1000 + ' ألف' : 'تحت 5 آلاف'; }), n = T.map(function (_, i) { return A.filter(function (p) { return p.net > 0 && p.net >= E[i] && p.net < E[i + 1]; }).length; }), max = Math.max.apply(null, n.concat(1));
+    return '<section class="panel s6"><h2>توزيع الموظفين على شرايح الصافي</h2><div class="inset chart"><div class="cols">' + n.map(function (v, i) { return '<div class="col" tabindex="0" data-tip="' + T[i] + '\n' + v + ' موظف"><b class="num">' + (v || '') + '</b><div class="plot">' + (v ? '<i style="height:' + v / max * 100 + '%"></i>' : '') + '</div><footer>' + T[i] + '</footer></div>'; }).join('') + '</div></div></section>';
+  }
+  function payTop(A) {
+    var c = A.filter(function (p) { return p.comm; }).sort(function (a, b) { return b.comm - a.comm; }).slice(0, 7);
+    return '<section class="panel s6"><h2>أعلى العمولات</h2>' + (c.length ? '<div class="scroll"><table><thead><tr><th>الموظف</th><th>العمولة</th><th>من الأساسي</th></tr></thead><tbody>' + c.map(function (p) { return '<tr><td><b><bdi>' + h(p.name) + '</bdi></b><small><bdi>' + h(p.dept) + '</bdi></small></td><td>' + money(p.comm) + '</td><td>' + (p.earned ? pct(share(p.comm, p.earned)) : '<span class="nil">—</span>') + '</td></tr>'; }).join('') + '</tbody></table></div>' : empty('مفيش عمولات متسجلة الشهر ده.')) + '</section>';
+  }
+  function payList(d) {
+    var x = P(), q = Core.norm(x.q), l = d.people.filter(function (p) { return (!x.dept || p.dept === x.dept) && (!x.pos || p.pos === x.pos) && (!q || Core.norm(p.name).indexOf(q) >= 0); }), s = Core.paySum(l), pos = countBy(d.people, function (p) { return p.pos; }).map(function (g) { return g[0]; });
+    return '<section class="panel gapt" id="plist"><div class="phead"><h2>الموظفين <span class="nil num">' + l.length + '</span></h2><div class="filters flat"><input id="pq" type="search" data-in="pq" placeholder="دوّر بالاسم" value="' + h(x.q) + '"><select data-ch="pdept" aria-label="القسم">' + opts(d.depts.map(function (t) { return t.name; }), x.dept, 'كل الأقسام') + '</select><select data-ch="ppos" aria-label="المستوى">' + opts(pos, x.pos, 'كل المستويات') + '</select></div></div>' + (l.length ? '<div class="scroll"><table><thead><tr><th>الموظف</th><th>الأساسي</th><th>أيام الشغل</th><th>المستحق</th><th>عمولة</th><th>بونص</th><th>خصم</th><th>الصافي</th><th>ملاحظات</th></tr></thead><tbody>' + l.map(function (p) {
+      return '<tr><td><b><bdi>' + (h(p.name) || 'صف ' + p.row) + '</bdi></b><small><bdi>' + h([p.dept, p.pos].filter(Boolean).join(' · ')) + '</bdi></small></td><td>' + money(p.basic) + '</td><td class="num">' + (p.days === null ? '—' : p.days) + '</td><td>' + money(p.earned) + '</td><td>' + money(p.comm) + (p.ach !== null ? '<small>تحقيق ' + pct(p.ach * 100) + '</small>' : p.cont || p.renew ? '<small>استمرارية ' + money(p.cont) + ' · تجديد ' + money(p.renew) + '</small>' : '') + '</td><td>' + money(p.bonus) + '</td><td>' + (p.ded ? '<span class="late">' + money(p.ded) + '</span>' : money(0)) + '</td><td><b>' + money(p.net) + '</b></td><td class="wrap">' + h(p.notes) + '</td></tr>'; }).join('') + '<tr class="sumrow"><td><b>الإجمالي</b></td><td>' + money(s.basic) + '</td><td></td><td>' + money(s.earned) + '</td><td>' + money(s.comm) + '</td><td>' + money(s.bonus) + '</td><td>' + money(s.ded) + '</td><td><b>' + money(s.net) + '</b></td><td></td></tr></tbody></table></div>' : empty('مفيش موظفين بالفلتر ده.')) + '</section>';
+  }
+  V.graphic = function () { return teamView('graphic'); }; V.motion = function () { return teamView('motion'); }; V.pay = payView;
+  function section() { return TEAM[S.view] ? loadTeam(S.view) : S.view === 'pay' ? loadPay() : Promise.resolve(); } // what the open page reads besides the main data
+  function secRev() { return TEAM[S.view] ? (tm(S.view).data || {}).rev : S.view === 'pay' && S.pay && S.pay.data ? S.pay.data.rev : undefined; }
+  function down(id) { var e = $(id); if (e) e.scrollIntoView({ block: 'start' }); }
+
   /* ---------- dialogs ---------- */
   function open(html, cls) { var d = $('#dlg'); d.className = cls || ''; d.innerHTML = '<button class="x" data-act="close" aria-label="إغلاق">×</button>' + html; if (!d.open) d.showModal(); d.scrollTop = 0; }
   function close() { var d = $('#dlg'); if (d.open) d.close(); d.innerHTML = ''; }
@@ -403,7 +527,7 @@
       '<div class="seg">' + [['member', 'موظف / تيم ليدر'], ['custom', 'صلاحيات مخصصة'], ['admin', 'إدارة']].map(function (x) { return '<label><input type="radio" name="role" data-ch="urole" value="' + x[0] + '"' + (u.role === x[0] ? ' checked' : '') + '><span>' + x[1] + '</span></label>'; }).join('') + '</div>' +
       '<p class="note only-member">بياخد صلاحيات وظيفته على العملاء المتسجلين باسمه. تقدر تقفل عنه أي قسم من تحت.</p><p class="note only-custom">للي ملوش وظيفة على العملاء: HR، محاسب، مدير شركة. بيشوف اللي تفتحه هنا بس.</p><p class="note only-admin">بيشوف ويعدّل كل حاجة، وبيعمل يوزرات.</p>' +
       '<div class="grid only-member"><label>الوظيفة<select name="dept" data-ch="udept">' + opts(Core.DEPTS, u.dept || 'am', undefined, names) + '</select></label><label>الاسم في الشيت<select name="person">' + opts(S.data.people[u.dept || 'am'], u.person, '') + '</select></label></div>' +
-      '<div class="not-admin"><h3>الأقسام</h3><div class="perms">' + Object.keys(Core.MODS).map(function (m) { var v = id && u.role !== 'admin' ? Core.lvl(u, m) : 2; return '<fieldset><legend>' + Core.MODS[m] + '</legend>' + [[0, 'مخفي'], [1, 'يشوف'], [2, 'يعدّل']].map(function (o) { return '<label><input type="radio" name="p.' + m + '" value="' + o[0] + '"' + (v === o[0] ? ' checked' : '') + '><span>' + o[1] + '</span></label>'; }).join('') + '</fieldset>'; }).join('') + '</div>' +
+      '<div class="not-admin"><h3>الأقسام</h3><div class="perms">' + Object.keys(Core.MODS).map(function (m) { var v = id && u.role !== 'admin' ? Core.lvl(u, m) : Core.VIEW[m] ? 0 : 2; return '<fieldset><legend>' + Core.MODS[m] + '</legend>' + [[0, 'مخفي'], [1, 'يشوف'], [2, 'يعدّل']].slice(0, Core.VIEW[m] ? 2 : 3).map(function (o) { return '<label><input type="radio" name="p.' + m + '" value="' + o[0] + '"' + (v === o[0] ? ' checked' : '') + '><span>' + o[1] + '</span></label>'; }).join('') + '</fieldset>'; }).join('') + '</div>' +
       '<h3>الشركات</h3><label><select name="scope" aria-label="الشركات">' + opts(['own', 'all', 'some'], some ? 'some' : u.scope || 'own', undefined, { own: 'عملاؤه بس (للموظف)', all: 'كل الشركات', some: 'شركات معينة' }) + '</select></label><div class="tabs only-some">' + cos.map(function (c) { return '<label class="check"><input type="checkbox" name="co" value="' + h(c) + '"' + (some && u.scope.indexOf(c) >= 0 ? ' checked' : '') + '> <bdi>' + h(c) + '</bdi></label>'; }).join('') + '</div><p class="note only-member">الشركات الزيادة على شغله بيشوفها بس، من غير تعديل.</p></div>' +
       '<label class="check"><input type="checkbox" name="active"' + (u.active ? ' checked' : '') + '> الحساب شغال</label><div class="actions"><button class="btn">حفظ</button>' + (id && id !== S.data.me.username ? '<button type="button" class="btn ghost" data-act="deluser" data-id="' + h(id) + '">حذف</button>' : '') + '</div></form>', 'drawer');
   }
@@ -483,7 +607,7 @@
     newih: function () { ihForm(); }, editih: function (e) { ihForm(e.dataset.id); }, ih: function (e) { showIh(e.dataset.id); }, hco: function (e) { S.hf.company = S.hf.company === e.dataset.v ? '' : e.dataset.v; render(); },
     delih: function (e) { confirmBox('تحذف المهمة دي؟', 'احذف', function () { save('ihMove', { id: e.dataset.id, remove: true }, 'اتحذفت'); }); },
     demo: startDemo, unlink: function () { store('massar_api', null); login(); }, close: close, exit: function () { S.demo = null; S.data = null; S.users = null; S.imp = null; login(); },
-    go: function (e) { close(); S.view = e.dataset.v; if (S.view === 'users') S.users = null; render(); window.scrollTo(0, 0); }, refresh: function () { close(); act(refresh, 'اتحدّث من الشيت'); },
+    go: function (e) { close(); S.view = e.dataset.v; if (S.view === 'users') S.users = null; render(); window.scrollTo(0, 0); }, refresh: function () { close(); act(async function () { await refresh(); await section(); }, 'اتحدّث من الشيت'); },
     client: function (e) { showClient(e.dataset.id); }, newclient: function () { clientForm(); }, editclient: function (e) { clientForm(e.dataset.id); }, renew: function (e) { renewForm(e.dataset.id); },
     newreq: function (e) { reqForm(e.dataset.id); }, request: function (e) { showReq(e.dataset.id); }, person: function (e) { showPerson(e.dataset.d, e.dataset.p); }, kd: function (e) { S.kd = e.dataset.v; render(); },
     collect: function (e) { save('renewalSet', { id: e.dataset.id, collected: !!e.dataset.to }, 'اتحفظ'); }, delrenew: function (e) { confirmBox('تحذف سجل التجديد ده؟ هيخرج من حساب النسبة ومش هيرجع.', 'احذف', function () { save('renewalSet', { id: e.dataset.id, remove: true }, 'اتحذف'); }); },
@@ -494,7 +618,16 @@
     savesettings: function () { var v = {}; $$('[data-k]').forEach(function (i) { if (String(S.data.settings[i.dataset.k]) !== i.value) v[i.dataset.k] = i.value; }); if (!Object.keys(v).length) return toast('مفيش تغيير'); save('settingsSave', { values: v }, 'اتحفظت الإعدادات'); },
     pw: function () { passwordForm(); }, logout: function () { act(async function () { try { await call('logout'); } finally { token(''); S.data = null; login(); } }); }
   };
+  Object.assign(A, {
+    tload: function () { tm(S.view).err = ''; loadTeam(S.view); render(); }, tst: function (e) { tm(S.view).st = e.dataset.v; render(); down('#tlist'); }, tall: function () { tm(S.view).all = true; render(); },
+    ttask: function (e) { showTask(e.dataset.v); }, tperson: function (e) { showMate(e.dataset.v); }, tmine: function (e) { var x = tm(S.view); x.who = e.dataset.v; x.st = ''; close(); render(); down('#tlist'); },
+    tcsv: function () { var x = tm(S.view), l = teamTasks(S.view), n = function (v) { return Math.round(v * 100) / 100; }; download([['الاسم'].concat(Core.TASK_TYPES, ['Total KPI', 'Tasks', 'Done', 'Late'])].concat(teamPeople(S.view, l).map(function (p) { return [p.p].concat(Core.TASK_TYPES.map(function (k) { return n(p.by[k]); }), [n(p.kpi), p.tasks, p.done, p.late]); })), 'massar-' + S.view + '-kpi-' + Core.TASK_MONTHS[x.data.m] + '.csv'); },
+    payload: function () { P().err = ''; loadPay(); render(); }, paypw: function () { open('<h2>تغيير باسورد المرتبات</h2>' + payForm(true)); },
+    paylock: function () { var k = payOff(); render(); call('payLock', { key: k }).catch(function () { /* it also ends by itself */ }); }, paydept: function (e) { P().dept = e.dataset.v; render(); down('#plist'); }
+  });
   var FORMS = {
+    payopen: function (v) { act(async function () { try { var r = await call('payOpen', { password: v.password }); await payIn(r); } catch (e) { P().state = null; await loadPay(); throw e; } }); },
+    payset: function (v) { if (v.next !== v.again) return toast('الباسوردين مش زي بعض', true); act(async function () { var r = await call('paySet', { old: v.old, next: v.next }); close(); await payIn(r); }, 'اتحفظ باسورد المرتبات'); },
     connect: function (v) { var u = v.url.trim(); if (!/^https:\/\/script\.google\.com\/[\w\/.-]+\/exec$/.test(u)) return toast('اللينك لازم يبدأ بـ https://script.google.com وينتهي بـ /exec', true); store('massar_api', u); login(); },
     login: function (v) { act(async function () { var r = await call('login', v); token(r.token); if (r.user.mustChange) { S.temp = v.password; return passwordForm(true); } S.view = 'home'; await refresh(); }); },
     password: function (v) { act(async function () { if (S.temp) v.old = S.temp; var r = await call('password', v); S.temp = ''; token(r.token); close(); await refresh(); }, 'اتغيّر الباسورد'); },
@@ -513,9 +646,11 @@
     ihmove: function (v, f) { var r = S.data.inhouse.filter(function (x) { return x.id === f.dataset.id; })[0]; save('ihMove', { id: f.dataset.id, to: v.to === r.status ? '' : v.to, link: v.link, note: v.note }, 'اتحفظ'); }
   };
   var CH = {
-    urole: function (e) { if (e.form.dataset.id || e.value === 'admin') return; Object.keys(Core.MODS).forEach(function (m) { $$('[name="p.' + m + '"]', e.form).forEach(function (i) { i.checked = i.value === (e.value === 'custom' ? '0' : '2'); }); }); }, // a new custom user starts with nothing open
+    tmonth: function (e) { var x = tm(S.view); x.m = +e.value; x.data = null; x.all = false; render(); }, ttype: function (e) { tm(S.view).type = e.value; render(); }, twho: function (e) { tm(S.view).who = e.value; render(); }, tstate: function (e) { tm(S.view).st = e.value; render(); },
+    pdept: function (e) { P().dept = e.value; render(); }, ppos: function (e) { P().pos = e.value; render(); },
+    urole: function (e) { if (e.form.dataset.id || e.value === 'admin') return; Object.keys(Core.MODS).forEach(function (m) { $$('[name="p.' + m + '"]', e.form).forEach(function (i) { i.checked = i.value === (e.value === 'custom' || Core.VIEW[m] ? '0' : '2'); }); }); }, // a new custom user starts with nothing open
     ag: function (e) { S.ag = e.value; render(); }, agroup: function (e) { e.form.person.innerHTML = opts(staffOf(e.value), '', ''); }, hcompany: function (e) { S.hf.company = e.value; render(); }, hgroup: function (e) { S.hf.group = e.value; render(); }, hdone: function (e) { S.hf.done = e.checked; render(); }, hgroupf: function (e) { e.form.assignee.innerHTML = opts(staffOf(e.value), '', 'لسه مش متوزعة'); }, company: function (e) { S.f.company = e.value; render(); }, risk: function (e) { S.f.risk = e.checked; render(); },
-    wd: function (e) { S.wd = e.value; render(); }, persona: function (e) { S.persona = S.personas[+e.value]; S.view = 'home'; S.kpi = null; S.users = null; act(refresh); }, status: function (e) { S.f.status = e.value; render(); }, pkg: function (e) { S.f.pkg = e.value; render(); }, who: function (e) { S.f.who = e.value; render(); },
+    wd: function (e) { S.wd = e.value; render(); }, persona: function (e) { payOff(); S.tm = null; S.persona = S.personas[+e.value]; S.view = 'home'; S.kpi = null; S.users = null; act(refresh); }, status: function (e) { S.f.status = e.value; render(); }, pkg: function (e) { S.f.pkg = e.value; render(); }, who: function (e) { S.f.who = e.value; render(); },
     rgroup: function (e) { S.rf.group = e.value; render(); }, rmine: function (e) { S.rf.mine = e.value; render(); }, rdone: function (e) { S.rf.done = e.checked; render(); }, per: function (e) { var p = period(S.per); S.per = e.value; if (S.per === 'c') S.custom = { from: p[0], to: p[1] }; render(); },
     from: function (e) { S.custom.from = e.value; render(); }, to: function (e) { S.custom.to = e.value; render(); }, rtype: function (e) { save('renewalSet', { id: e.dataset.id, type: e.value }, 'اتحفظ'); },
     file: function (e) { if (e.files[0]) readFile(e.files[0]); }, isheet: function (e) { pickSheet(+e.value); render(); }, imap: function (e) { var i = S.imp; i.map = i.map.map(function (k) { return k === e.value ? '' : k; }); i.map[+e.dataset.n] = e.value; i.plan = null; render(); }, iadd: function (e) { S.imp.addPeople = e.checked; S.imp.plan = null; render(); },
@@ -525,6 +660,7 @@
   document.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && ev.target.matches('[tabindex][data-act]')) ev.target.click(); });
   document.addEventListener('change', function (ev) { var k = ev.target.dataset.ch; if (k && CH[k]) CH[k](ev.target); });
   document.addEventListener('input', function (ev) {
+    if (ev.target.dataset.in === 'tq') { tm(S.view).q = ev.target.value; render(); } if (ev.target.dataset.in === 'pq') { P().q = ev.target.value; render(); }
     if (ev.target.dataset.in === 'q') { S.f.q = ev.target.value; render(); }
     if (ev.target.classList.contains('w')) { var r = ev.target.closest('tr'), s = $$('.w', r).reduce(function (a, i) { return a + (+i.value || 0); }, 0); $('.total', r).textContent = s; $('.total', r).classList.toggle('off', s !== 100); }
   });
@@ -538,13 +674,13 @@
   document.addEventListener('dragover', function (ev) { ev.preventDefault(); }); document.addEventListener('drop', function (ev) { ev.preventDefault(); if (ev.target.closest('#drop') && ev.dataTransfer.files[0]) readFile(ev.dataTransfer.files[0]); });
 
   // Sheet edits show up by themselves. The server marks every change; the page asks for the mark, and reloads only when it moved.
-  function idle() { return S.data && !S.demo && !S.busy && !document.hidden && !$('#dlg').open && ['import', 'settings'].indexOf(S.view) < 0 && !/INPUT|SELECT|TEXTAREA/.test((document.activeElement || {}).tagName); }
+  function idle() { return S.data && !S.demo && !S.busy && !document.hidden && !$('#dlg').open && ['import', 'settings'].indexOf(S.view) < 0 && (/^[tp]q$/.test((document.activeElement || {}).id) || !/INPUT|SELECT|TEXTAREA/.test((document.activeElement || {}).tagName)); }
   function quiet() { S.busy = 1; return refresh().catch(function () { /* next round retries */ }).finally(function () { S.busy = 0; }); }
   setInterval(function () {
     if (!idle() || S.data.rev === undefined || S.asking) return; S.asking = true;
-    call('pulse').then(function (r) { if (S.data && r.rev !== S.data.rev && idle()) return quiet(); }).catch(function () { /* the slow round below still runs */ }).finally(function () { S.asking = false; });
-  }, 12000);
-  setInterval(function () { if (idle()) quiet(); }, 180000);
+    call('pulse').then(function (r) { if (!S.data || !idle()) return; var mine = secRev(); if (mine !== undefined && r.revs && r.revs[S.view] !== mine) section(); if (r.rev !== S.data.rev) return quiet(); }).catch(function () { /* the slow round below still runs */ }).finally(function () { S.asking = false; });
+  }, 5000);
+  setInterval(function () { if (idle()) quiet().then(function () { if (secRev() !== undefined) section(); }); }, 180000);
 
   if (apiUrl() && token()) refresh().catch(function (e) { if (!S.data) login(e.message); }); else login();
 })();

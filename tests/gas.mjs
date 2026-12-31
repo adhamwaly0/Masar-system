@@ -7,7 +7,7 @@ export function world() {
     constructor(name, rows, w, h = 1000) { this.n = name; this.rows = rows; this.w = w; this.h = h; this.f = {}; this.v = {}; }
     at(r, c) { return (this.rows[r - 1] || [])[c - 1] ?? ''; }
     put(r, c, v) { while (this.rows.length < r) this.rows.push([]); if (typeof v === 'string' && v[0] === "'") v = v.slice(1); if (r > this.h || c > this.w) throw new Error('out of grid'); this.rows[r - 1][c - 1] = v; }
-    getLastRow() { let l = 0; this.rows.forEach((r, i) => { if ([...r].some(x => x !== '' && x !== undefined)) l = i + 1; }); for (const k in this.f) l = Math.max(l, +k.split(',')[0]); return l; }
+    getName() { return this.n; } getLastRow() { let l = 0; this.rows.forEach((r, i) => { if ([...r].some(x => x !== '' && x !== undefined)) l = i + 1; }); for (const k in this.f) l = Math.max(l, +k.split(',')[0]); return l; }
     getLastColumn() { return Math.max(...this.rows.map(r => r.length)); }
     getMaxRows() { return this.h; } getMaxColumns() { return this.w; } insertColumnAfter() { this.w++; } insertRowsAfter(_, n) { this.h += n; } hideSheet() {} setFrozenRows() {} setRightToLeft() {} setColumnWidth() {} setName(n) { this.n = n; }
     deleteRow(r) { this.rows.splice(r - 1, 1); }
@@ -16,7 +16,7 @@ export function world() {
       const s = this; assert(nr > 0 && nc > 0, 'empty range');
       const each = f => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => f(r + i, c + j)));
       const g = { getValues: () => each((a, b) => s.at(a, b)), setValues(v) { assert.equal(v.length, nr); assert.equal(v[0].length, nc); each((a, b) => s.put(a, b, v[a - r][b - c])); return g; }, setValue(v) { s.put(r, c, v); return g; },
-        getFormula: () => s.f[r + ',' + c] || '', getFormulasR1C1: () => each((a, b) => s.f[a + ',' + b] || ''), setFormulaR1C1(x) { s.f[r + ',' + c] = x; return g; }, copyTo() {}, getDataValidations: () => each((a, b) => s.v[b] || null), setDataValidation() { return g; } };
+        getFormulas: () => each((a, b) => s.f[a + ',' + b] || ''), getFormula: () => s.f[r + ',' + c] || '', getFormulasR1C1: () => each((a, b) => s.f[a + ',' + b] || ''), setFormulaR1C1(x) { s.f[r + ',' + c] = x; return g; }, copyTo() {}, getDataValidations: () => each((a, b) => s.v[b] || null), setDataValidation() { return g; } };
       for (const k of ['setNumberFormat', 'setFontWeight', 'setBackground', 'setFontColor']) g[k] = () => g;
       return uns(g);
     }
@@ -34,12 +34,13 @@ export function world() {
   const ss = { getId: () => 'X', getSheetByName: n => sheets.find(s => s.n === n) || null, getNumSheets: () => sheets.length, insertSheet: n => { const s = new Sheet(n, [], 26); sheets.push(s); return s; }, getSpreadsheetTimeZone: () => 'America/Los_Angeles', getUrl: () => 'https://docs.google.com/x' };
   const attSheets = [new Sheet('Sheet1', [], 26)], triggers = [];
   const att = { ...ss, getId: () => 'ATT', getSheets: () => attSheets, getSheetByName: n => attSheets.find(s => s.n === n) || null, insertSheet: n => { const s = new Sheet(n, [], 26); attSheets.push(s); return s; }, setSpreadsheetTimeZone() {}, getUrl: () => 'https://docs.google.com/att' };
+  const files = {}, opened = []; const file = (id, tabs) => { files[id] = { getId: () => id, getSheets: () => { opened.push(id); return tabs; }, getSheetByName: n => tabs.find(s => s.n === n) || null, getSpreadsheetTimeZone: () => 'Africa/Cairo', getUrl: () => 'https://docs.google.com/' + id }; };
   const bytes = b => [...b];
   class FakeDate extends Date { constructor(...a) { if (a.length) super(...a); else super(clock.now); } }
   const ctx = vm.createContext({ console, Date: FakeDate,
-    SpreadsheetApp: { getActiveSpreadsheet: () => uns(ss), openById: id => uns(id === 'ATT' ? att : ss), create: () => uns(att), flush() {}, DataValidationCriteria: { VALUE_IN_LIST: 'LIST' }, newDataValidation: () => { const b = { requireDate: () => b, requireValueInList: () => b, requireValueInRange: () => b, setAllowInvalid: () => b, build: () => ({}) }; return b; } },
+    SpreadsheetApp: { getActiveSpreadsheet: () => uns(ss), openById: id => uns(id === 'ATT' ? att : files[id] || ss), create: () => uns(att), flush() {}, DataValidationCriteria: { VALUE_IN_LIST: 'LIST' }, newDataValidation: () => { const b = { requireDate: () => b, requireValueInList: () => b, requireValueInRange: () => b, setAllowInvalid: () => b, build: () => ({}) }; return b; } },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] ?? null, setProperty: (k, v) => { props[k] = v; }, deleteProperty: k => { delete props[k]; }, getProperties: () => ({ ...props }) }) },
-    CacheService: { getScriptCache: () => ({ get: k => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; } }) },
+    CacheService: { getScriptCache: () => ({ get: k => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; }, getAll: ks => Object.fromEntries(ks.filter(k => k in cache).map(k => [k, cache[k]])) }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) }, ScriptApp: { getProjectTriggers: () => triggers.slice(), deleteTrigger: t => triggers.splice(triggers.indexOf(t), 1), newTrigger: f => ({ forSpreadsheet: id => ({ onChange: () => ({ create: () => triggers.push({ id, getHandlerFunction: () => f }) }) }) }) }, Logger: { log: m => logs.push(m) },
     ContentService: { MimeType: { JSON: 1 }, createTextOutput: t => ({ setMimeType: () => t }) },
     Utilities: { Charset: { UTF_8: 1 }, getUuid: () => crypto.randomUUID(), base64Encode: b => Buffer.from(b).toString('base64'), computeHmacSha256Signature: (v, k) => bytes(crypto.createHmac('sha256', k).update(v).digest()),
@@ -49,7 +50,7 @@ export function world() {
   cl.rows.forEach(r => r.forEach((v, i) => { if (v instanceof Date) r[i] = vm.runInContext(`new Date(${+v})`, ctx); }));
   vm.runInContext(fs.readFileSync(new URL('../server/Code.gs', import.meta.url), 'utf8'), ctx);
   const ud = ctx.Utilities.parseDate; ctx.Utilities.parseDate = (s, tz) => vm.runInContext(`new Date(${+ud(s, tz)})`, ctx);
-  return { attSheets, triggers, ctx, cl, lists, sheets, props, cache, logs, clock, post: raw => JSON.parse(ctx.doPost({ postData: { contents: typeof raw === 'string' ? raw : JSON.stringify(raw) } })), tab: n => sheets.find(s => s.n === n) };
+  return { file, opened, Sheet, attSheets, triggers, ctx, cl, lists, sheets, props, cache, logs, clock, post: raw => JSON.parse(ctx.doPost({ postData: { contents: typeof raw === 'string' ? raw : JSON.stringify(raw) } })), tab: n => sheets.find(s => s.n === n) };
 }
 if (process.argv[1].endsWith('gas.mjs')) {
   const w = world(); w.ctx.setup(); const pw = w.logs[1].match(/المؤقت: (\S+)/)[1]; w.ctx.setup(); assert.match(w.logs[3], /زي ما هي: admin/); assert.equal(w.triggers.length, 2); assert.equal(w.attSheets.length, 2);
@@ -86,6 +87,32 @@ if (process.argv[1].endsWith('gas.mjs')) {
   call('attSave', { id: 'AT-002', person: 'AM1', group: 'account', type: 'Absence', from: '2026-12-23' }); assert.equal(at.at(3, 6), 'غياب'); call('attDelete', { id: 'AT-001' }); assert.equal(call('data').attendance.length, 1);
   call('ihSave', { company: 'Massar', group: 'seo', title: 'موقع الشركة', due: '2026-12-30', assignee: 'SEO1' }); call('ihMove', { id: 'IH-001', to: 'Done' }); assert.equal(call('data').inhouse[0].status, 'Done');
   delete w.props.ATT_SHEET_ID; d = call('data'); assert.equal(d.ready, false); assert.equal(d.attendance.length, 0); assert.match(w.post({ action: 'attSave', token, type: 'Remote' }).error, /setup/); w.props.ATT_SHEET_ID = 'ATT'; // new code before setup is run again
+  // graphic, motion and salary files
+  { const day = x => vm.runInContext(`new Date(${+new Date(x + 'T00:00:00+02:00')})`, w.ctx), months = w.ctx.Core.TASK_MONTHS, E = Array(18).fill('');
+    const mk = () => months.map(m => { const s = new w.Sheet('Tasks ' + m, [['links'], ['Name', 'Designer']], 22, 3002); for (let r = 3; r <= 12; r++) { s.rows.push([...E, false, false, false, r < 8 ? 'Private' : 'Oman']); s.f[r + ',11'] = '=k'; s.f[r + ',13'] = '=m'; } return s; });
+    const lists = () => new w.Sheet('Main', [['x'], ['Client', 'Company', 'Designer', 'Name', '', 'Forum (Factor 1)', 'Private', 'Drop Shipping', 'Oman', 'Ignore No'], ['', '', 'SHRBO', '', '', 'Edit', 2, 1, 3, false], ['', '', 'Haidi', '', '', '2 Logos', 15, 12, 15, true]], 14, 502);
+    const g = mk(), gl = lists(), jan = g[0]; w.file('G', g); w.file('GL', [gl]); w.file('M', mk()); w.file('ML', [lists()]);
+    const put = (r, o) => { for (const c in o) jan.put(r, +c, o[c]); };
+    put(3, { 2: 'shrbo', 5: 'C1', 7: day('2026-12-20'), 9: '2 Days', 10: 4, 14: 'Edit', 20: true }); put(4, { 2: 'Haidi', 7: day('2026-12-20'), 9: '2 Days', 10: 3, 14: '2 Logos' }); put(8, { 2: 'Haidi', 12: 2, 14: 'Edit', 20: true }); put(9, { 2: 'Haidi', 13: 99, 14: 'Edit', 20: true }); delete jan.f['9,13'];
+    w.file('PAY', [new w.Sheet('Summary', [['t'], ['', 'Month', 'Days per Month'], ['', 'December 2026', 30], ['#', 'Department', 'Headcount', 'Net Salary'], [1, 'Media', 2, 1]], 9), new w.Sheet('Media', [['', '', 'Media Salaries'], ['', 'Month', 'Total Net'], ['', 'x', 3500], ['#', 'Name', 'Position', 'Basic', 'Working Days', 'Earned Basic', 'Continuity', 'Renewal', 'Commission', 'Bonus Days', 'Bonus Value', 'Deduction Days', 'Deduction Value', 'Net Salary', 'Notes'], [1, 'ZED', 'Agent', 1000, 30, 1000, 100, 400, 500, '', '', '', '', 1500, ''], [2, 'YAN', 'Agent', 2000, 30, 2000, '', '', '', '', '', '', '', 2000, ''], [3, '', '', '', 30, 0, '', '', 0, '', '', '', '', 0, '']], 15)]);
+    assert.match(w.post({ action: 'team', token, team: 'graphic' }).error, /مش مربوط/); assert.equal(w.post({ action: 'payState', token }).ok, true); assert.equal(call('data').teams.length, 0);
+    w.ctx.linkBooks({ graphic: ['G', 'GL'], motion: ['M', 'ML'], pay: ['PAY'] }); w.ctx.setup(); assert.equal(w.triggers.length, 7); assert.equal(w.props.PAY_OWNER, 'admin');
+    assert.deepEqual(call('data').teams, ['graphic', 'motion']);
+    let t = call('team', { team: 'graphic' }); assert.equal(t.m, 0); assert.deepEqual(t.tasks.map(x => [x.row, x.who, x.kpi, x.done, x.late]), [[3, 'SHRBO', 8, true, false], [4, 'Haidi', 15, false, true], [8, 'Haidi', 6, true, false], [9, 'Haidi', 99, true, false]]); assert.equal(t.tasks[0].date, '2026-12-20'); assert.equal(t.tasks[0].due, '2026-12-22');
+    assert.deepEqual(call('teamYear', { team: 'graphic' }).months[0], { tasks: 4, done: 3, kpi: 113, who: { SHRBO: 8, Haidi: 105 } }); assert.equal(call('team', { team: 'motion', m: 5 }).tasks.length, 0);
+    const p0 = w.post({ action: 'pulse', token }); w.ctx.onSheetChange({ source: { getId: () => 'GL' } }); const p1 = w.post({ action: 'pulse', token }); assert.equal(p1.rev, p0.rev); assert.notEqual(p1.revs.graphic, p0.revs.graphic); assert.equal(p1.revs.motion, p0.revs.motion); assert.equal(p1.revs.pay, p0.revs.pay);
+    gl.put(3, 7, 10); assert.equal(call('team', { team: 'graphic' }).tasks[0].kpi, 40); w.ctx.onSheetChange({ source: { getId: () => 'G' } }); assert.equal(call('teamYear', { team: 'graphic' }).months[0].kpi, 145);
+    // salaries: owner only, second password, limited tries, nothing read before it
+    const bad = (p, re) => { const r = w.post({ token, ...p }); assert.equal(r.ok, false); assert.match(r.error, re); return r; };
+    assert.equal(w.post({ action: 'payState', token: t2 }).ok, false); assert.equal(w.post({ action: 'data', token: t2 }).pay, false); assert.equal(w.post({ action: 'team', team: 'graphic', token: t2 }).ok, false);
+    assert.equal(bad({ action: 'payData' }, /باسورد المرتبات/).code, 'pay'); bad({ action: 'paySet', old: 'nope', next: 'salary-pass-1' }, /الدخول غلط/); bad({ action: 'paySet', old: 'long-enough-1', next: 'short' }, /8 حروف/); bad({ action: 'paySet', old: 'long-enough-1', next: 'long-enough-1' }, /مختلف/);
+    const rv = w.cache.rev, k1 = call('paySet', { old: 'long-enough-1', next: 'salary-pass-1' }).key; assert.equal(w.cache.rev, rv); assert(!JSON.stringify(w.props).includes('salary-pass-1')); assert.equal(w.opened.length, 0, 'salaries not read before the password');
+    const d1 = call('payData', { key: k1 }); assert.equal(d1.month, 'December 2026'); assert.deepEqual(d1.people.map(x => [x.name, x.cont, x.comm, x.net]), [['ZED', 100, 500, 1500], ['YAN', null, 0, 2000]]); assert.equal(d1.depts[0].off, false); assert(!JSON.stringify(w.cache).includes('ZED'), 'salaries never cached');
+    const s2 = w.post({ action: 'login', username: 'admin', password: 'long-enough-1' }).token; assert.equal(w.post({ action: 'payData', token: s2, key: k1 }).code, 'pay'); // the key belongs to one login
+    for (let i = 0; i < 4; i++) bad({ action: 'payOpen', password: 'x' }, /باقي/); bad({ action: 'payOpen', password: 'x' }, /اتقفل/); bad({ action: 'payOpen', password: 'salary-pass-1' }, /جرّب تاني/); assert.equal(call('payState').wait, 15);
+    w.clock.now = new Date(+w.clock.now + 16 * 60000); const k2 = call('payOpen', { password: 'salary-pass-1' }).key; call('payData', { key: k2 }); call('payLock', { key: k2 }); assert.equal(w.post({ action: 'payData', token, key: k2 }).code, 'pay');
+    const k3 = call('payOpen', { password: 'salary-pass-1' }).key; w.ctx.resetPayPassword(); assert.equal(call('payState').set, false); const k4 = call('paySet', { old: 'long-enough-1', next: 'salary-pass-2' }).key; assert.equal(w.post({ action: 'payData', token, key: k3 }).code, 'pay'); call('payData', { key: k4 });
+  }
   call('userDelete', { username: 'am1' }); assert.equal(w.post({ action: 'data', token: t2 }).code, 'auth');
   console.log('server: all checks passed');
 }

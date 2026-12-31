@@ -32,5 +32,22 @@ function demoSeed() {
   var all = Core.staff(P), R = { Permit: ['مشوار بنك', 'كشف دكتور', 'ظرف عائلي'], Absence: ['تعبان', 'ظرف طارئ'], Remote: ['شغل من البيت', 'سفر'] };
   db.attendance = [[1, 'Permit', 0], [6, 'Remote', 0, 1], [9, 'Absence', 0], [3, 'Remote', -3, 1], [4, 'Absence', -4], [10, 'Permit', -5], [12, 'Remote', -7, 2], [7, 'Permit', -8], [2, 'Absence', -10, 1], [14, 'Permit', -11], [5, 'Remote', -13], [8, 'Absence', -15], [11, 'Remote', -17, 1], [1, 'Permit', -18], [13, 'Permit', -21], [6, 'Absence', -24]].map(function (x, i) {
     var p = all[x[0] % all.length], per = x[1] === 'Permit'; return { id: 'AT-' + ('00' + (i + 1)).slice(-3), from: D(today, x[2]), to: x[3] ? D(today, x[2] + x[3]) : '', person: p.person, group: Core.GROUPS[p.group].label, type: Core.ATT[x[1]], t1: per ? '13:00' : '', t2: per ? '15:00' : '', reason: pick(R[x[1]], i), by: i % 4 ? 'تيم ليدر' : '', at: '' }; });
+  // graphic and motion tasks, laid out like the teams' sheets; salaries in made-up round numbers
+  var KIND = [['From Scratch', 2, 1, 3], ['1 Logo', 5, 5, 5, true], ['Branding', 35, 25, 35], ['Template', 1, 0.5, 1], ['Edit', 0.25, 0.25, 0.25], ['Resize', 0.5, 0.5, 0.5]];
+  function teamDemo(names, k0, seed) {
+    var lists = [['']].concat([['Client', 'Company', 'Designer', 'Name', '', 'Forum (Factor 1)', 'Private', 'Drop Shipping', 'Oman', 'Ignore No']]), months = {}, last = Math.max(3, Core.taskMonth(today));
+    for (var i = 0; i < Math.max(names.length, KIND.length); i++) { var k = KIND[i] || []; lists.push(['', '', names[i] || '', '', '', k[0] || '', k[1] || '', k[2] || '', k[3] || '', !!k[4]]); }
+    for (var m = 0; m <= last; m++) { months[m] = []; for (var j = 0; j < k0 + (m * 7) % 11; j++) {
+      var n = j * 7 + m * 3 + seed, type = Core.TASK_TYPES[n % 3], d = Core.TASK_YEAR + '-' + ('0' + (m + 1)).slice(-2) + '-' + ('0' + (1 + n % 27)).slice(-2);
+      months[m].push({ n: 3 + j + 1000 * (n % 3) - (n % 3 ? 3 : 0), v: ['أكونت ' + (1 + n % 3), j % 17 === 5 ? '' : pick(names, j + Math.floor(j / 4) + m), pick(['مسار', 'ريحانه', 'فيروز'], n), 'https://example.com', 'متجر ' + pick(brands, n * 3), '', d, 'مثال وهمي', (1 + n % 4) + ' Days', n % 4 ? 1 + n % 5 : '', '', n % 9 === 4 ? 1.5 : '', '', j % 23 === 9 ? '' : pick(KIND, j + Math.floor(j / 5) + m)[0], n % 6 ? 'Normal' : 'Urgent', 'Instagram', '', 'Creative', n % 8 === 1, (j + m) % 4 !== 3, false, type] });
+    } }
+    return { lists: lists, months: months };
+  }
+  db.teams = { graphic: teamDemo(['جرافيك 1', 'جرافيك 2', 'جرافيك 3', 'جرافيك 4', 'جرافيك 5'], 34, 2), motion: teamDemo(['موشن 1', 'موشن 2', 'موشن 3'], 15, 5) };
+  db.pay = [{ name: 'Summary', v: [[''], ['', 'Month', 'Days per Month'], ['', 'شهر تجريبي', 30]] }].concat(['Media', 'Social', 'SEO', 'Graphic', 'Operation'].map(function (dep, a) {
+    var rows = []; for (var i = 0; i < 4 + (a * 3) % 5; i++) { var b = 5000 + ((i * 3 + a) % 7) * 1000 + (i ? 0 : 6000), days = i === 3 && a % 2 ? 24 : 30, e = Math.round(b / 30 * days), c = dep === 'Graphic' ? 0 : Math.round(b * ((i + a) % 5) / 10), bo = i % 4 === 2 ? 500 : 0, de = i % 5 === 3 ? 300 : 0; rows.push([i + 1, 'موظف ' + (a * 10 + i + 1), i ? 'Agent' : 'Team Leader', b, days, e, c, '', bo, '', de, e + c + bo - de, '']); }
+    var net = rows.reduce(function (x, r) { return x + r[11]; }, 0);
+    return { name: dep, v: [[''], ['', 'Month', 'Headcount', 'Total Net'], ['', '', rows.length, net], ['#', 'Name', 'Position', 'Basic', 'Working Days', 'Earned Basic', 'Commission', 'Bonus Days', 'Bonus Value', 'Deduction Days', 'Deduction Value', 'Net Salary', 'Notes']].concat(rows) }; }));
+  db.payOwner = 'demo-admin'; db.payPw = { salt: 'd', hash: 'd:demo1234', ver: 1 };
   return db;
 }

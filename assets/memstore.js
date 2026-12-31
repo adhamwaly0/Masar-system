@@ -1,6 +1,6 @@
 /* In-memory store with the same interface as the Google Sheet store. Used by demo mode and the tests. */
 function MemStore(seed) {
-  var db = JSON.parse(JSON.stringify(seed)), users = {}, sess = {}, tries = {}, n = 0;
+  var db = JSON.parse(JSON.stringify(seed)), users = {}, sess = {}, tries = {}, pass = {}, n = 0;
   ['clients', 'requests', 'renewals', 'reviews', 'settings', 'activity', 'snapshot', 'history', 'attendance', 'inhouse'].forEach(function (t) { db[t] = db[t] || []; });
   function find(t, id) { return db[t].filter(function (r) { return r.id === id; })[0]; }
   return {
@@ -19,7 +19,13 @@ function MemStore(seed) {
     hash: function (p, s) { return s + ':' + p; }, uid: function () { return 'u' + (++n) + Math.random().toString(36).slice(2); },
     session: function (t, v) { if (v === undefined) return sess[t] || null; if (v === null) delete sess[t]; else sess[t] = v; },
     tries: function (u, v) { if (v === undefined) return tries[u] || 0; tries[u] = v; },
-    today: function () { return db.today; }, now: function () { return db.today + ' 12:00'; }, sheetUrl: function () { return ''; }
+    today: function () { return db.today; }, now: function () { return db.today + ' 12:00'; }, sheetUrl: function () { return ''; },
+    // db.teams: { graphic: { lists: grid, months: { 0: rows } } }, db.pay: [{ name, v: grid }]
+    hasBook: function (k) { return k === 'pay' ? !!db.pay : !!(db.teams && db.teams[k]); },
+    teamLists: function (t) { return db.teams[t].lists; }, teamRows: function (t, m) { return db.teams[t].months[m] || []; }, teamUrls: function () { return []; },
+    memo: function (k, r, make) { return make(); }, payOwner: function () { return db.payOwner || ''; }, payTabs: function () { return db.pay; }, payUrl: function () { return ''; },
+    pay: function () { return JSON.parse(JSON.stringify(db.payPw || {})); }, savePay: function (x) { db.payPw = JSON.parse(JSON.stringify(x)); },
+    payPass: function (k, v) { if (v === undefined) return pass[k] || null; if (v === null) delete pass[k]; else pass[k] = v; }, ms: function () { return db.ms || Date.now(); }
   };
 }
 if (typeof module !== 'undefined') module.exports = MemStore;

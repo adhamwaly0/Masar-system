@@ -146,10 +146,12 @@ var Core = (function () {
   }
 
   /* ---------- sections of the system, and what a user may do in each: 0 hidden, 1 view, 2 edit ---------- */
-  var MODS = { clients: 'العملاء', requests: 'الطلبات', renewals: 'التجديدات', inhouse: 'الإن هاوس', attendance: 'الأذونات والغياب', kpi: 'KPI' };
+  var MODS = { clients: 'العملاء', requests: 'الطلبات', renewals: 'التجديدات', inhouse: 'الإن هاوس', attendance: 'الأذونات والغياب', kpi: 'KPI', graphic: 'تاسكات الجرافيك', motion: 'تاسكات الموشن' };
+  var VIEW = { graphic: 1, motion: 1 }; // read from the teams' own sheets: view only, and hidden until the admin opens them for a user
   function lvl(me, m) {
     if (me.role === 'admin') return 2;
     var p = me.perms || {};
+    if (VIEW[m]) return +p[m] ? 1 : 0;
     return m in p ? +p[m] || 0 : me.dept ? 2 : 0; // a job holder keeps the job's own rules unless a section was limited
   }
 
@@ -258,9 +260,70 @@ var Core = (function () {
     return { from: from, to: to, company: company, rows: rows };
   }
 
+  /* ---------- graphic and motion tasks ----------
+   * Both teams fill the same layout, one tab per month. Column letters: see TASK. The points follow the sheet's own formula:
+   * No x Factor 1 x Factor 2, where a blank No or Factor 2 counts as 1, and types marked "Ignore No" are not multiplied. */
+  var TASK = ['by', 'who', 'company', 'link', 'client', 'site', 'date', 'notes', 'dl', 'no', 'f1', 'f2', 'kpi', 'forum', 'prio', 'size', 'folder', 'dept', 'part', 'done', 'agree', 'type'];
+  var TASK_TYPES = ['Private', 'Drop Shipping', 'Oman'], TASK_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], TASK_YEAR = 2027;
+  function blank(v) { return v === '' || v === null || v === undefined; }
+  function numOf(v) { if (blank(v)) return null; if (typeof v === 'number') return v; var x = +String(v).replace(/[,%\s]/g, ''); return isNaN(x) || !/\d/.test(String(v)) ? null : x; }
+  function filled(v) { return TASK.some(function (k, i) { return ['f1', 'kpi', 'part', 'done', 'agree', 'type'].indexOf(k) < 0 && !blank(v[i]); }); } // the type and the checkboxes are there on empty rows too
+  function readLists(g) { // the lists file: names in C, points per task type in F:J, headers in row 2
+    var kinds = {}, heads = (g[1] || []).map(norm);
+    g.slice(2).forEach(function (r) { if (!blank(r[5])) kinds[norm(r[5])] = { name: String(r[5]).trim(), f: { 6: numOf(r[6]), 7: numOf(r[7]), 8: numOf(r[8]) }, total: r[9] === true || norm(r[9]) === 'true' }; });
+    return { people: g.slice(2).map(function (r) { return blank(r[2]) ? '' : String(r[2]).trim(); }).filter(String), kinds: kinds, col: function (type) { var i = heads.indexOf(norm(type)); return i >= 6 && i <= 8 ? i : -1; } };
+  }
+  /* rows: [{ n: row number, v: values A..V, k: formulas of K..M }]. Factors come straight from the lists file, so a change there counts at once. A number typed over a formula wins. */
+  function readTasks(rows, lists, today) {
+    return rows.filter(function (r) { return filled(r.v); }).map(function (r) {
+      var t = { row: r.n }, k = r.k || []; TASK.forEach(function (key, i) { t[key] = blank(r.v[i]) ? '' : typeof r.v[i] === 'string' ? r.v[i].trim() : r.v[i]; });
+      ['part', 'done', 'agree'].forEach(function (x) { t[x] = t[x] === true || norm(t[x]) === 'true'; });
+      ['by', 'who', 'company', 'client', 'forum', 'type', 'prio', 'size', 'dept', 'dl', 'notes', 'link', 'site', 'folder'].forEach(function (x) { t[x] = String(t[x]); });
+      lists.people.some(function (p) { if (norm(p) === norm(t.who)) { t.who = p; return true; } return false; });
+      var kind = lists.kinds[norm(t.forum)], c = lists.col(t.type), live = kind && c > 0 ? kind.f[c] : null;
+      t.f1 = k[0] === '' ? numOf(t.f1) : live;
+      var no = numOf(t.no), f2 = numOf(t.f2), q = kind && kind.total ? 1 : no === null ? 1 : no;
+      t.kpi = k[2] === '' && numOf(t.kpi) !== null ? numOf(t.kpi) : t.f1 === null || !t.forum ? null : Math.round(q * t.f1 * (f2 === null ? 1 : f2) * 1000) / 1000;
+      t.no = no; t.f2 = f2; t.date = parseDate(t.date);
+      var d = numOf((t.dl.match(/\d+/) || [''])[0]); t.due = t.date && d !== null ? addDays(t.date, d) : ''; t.late = !t.done && !!t.due && t.due < today;
+      t.gap = [!t.who && 'who', !t.forum ? 'forum' : t.kpi === null && 'factor', !t.date && 'date'].filter(Boolean);
+      return t;
+    });
+  }
+  function taskSum(l) { // the same count as the KPI tab of the sheet: points of tasks marked Done only
+    var o = { tasks: l.length, done: 0, late: 0, kpi: 0, wait: 0, by: {} }; TASK_TYPES.forEach(function (t) { o.by[t] = 0; });
+    l.forEach(function (t) { if (t.late) o.late++; if (t.done) { o.done++; o.kpi += t.kpi || 0; if (t.type in o.by) o.by[t.type] += t.kpi || 0; } else o.wait += t.kpi || 0; });
+    return o;
+  }
+  function taskMonth(today) { var y = +today.slice(0, 4); return y < TASK_YEAR ? 0 : y > TASK_YEAR ? 11 : +today.slice(5, 7) - 1; }
+
+  /* ---------- salaries ---------- one tab per department; the columns differ between tabs, so they are found by their header */
+  var PAY = { name: 'name', pos: 'position', basic: 'basic', days: 'working days', earned: 'earned basic', ach: 'achievement %', cont: 'continuity', renew: 'renewal', comm: 'commission', bdays: 'bonus days', bonus: 'bonus value', ddays: 'deduction days', ded: 'deduction value', net: 'net salary', notes: 'notes' };
+  function readPay(tabs) { // [{ name, v: grid }]
+    var out = { month: '', days: 30, depts: [], people: [] };
+    tabs.forEach(function (t) {
+      var hr = -1, heads; t.v.slice(0, 12).some(function (r, i) { var h = r.map(norm); if (h.indexOf(PAY.name) >= 0 && h.indexOf(PAY.net) >= 0) { hr = i; heads = h; return true; } return false; });
+      if (hr < 0) { // the Summary tab: month and days per month
+        t.v.slice(0, 6).forEach(function (r, i) { var h = r.map(norm), m = h.indexOf('month'), d = h.indexOf('days per month'), n = t.v[i + 1] || []; if (m >= 0 && !blank(n[m])) out.month = String(n[m]); if (d >= 0 && numOf(n[d])) out.days = numOf(n[d]); });
+        return;
+      }
+      var total = null; t.v.slice(0, hr).forEach(function (r, i) { var c = r.map(norm).indexOf('total net'); if (c >= 0) total = numOf((t.v[i + 1] || [])[c]); });
+      var col = {}, sum = 0, n = 0; for (var k in PAY) col[k] = heads.indexOf(PAY[k]);
+      t.v.slice(hr + 1).forEach(function (r, i) {
+        var o = { dept: t.name, row: hr + 2 + i }; for (var k in col) { var v = col[k] < 0 ? '' : r[col[k]]; o[k] = ['name', 'pos', 'notes'].indexOf(k) >= 0 ? (blank(v) ? '' : String(v).trim()) : col[k] < 0 ? null : numOf(v); }
+        if (!o.name && !o.basic && !o.net) return;
+        ['basic', 'earned', 'comm', 'bonus', 'ded', 'net'].forEach(function (x) { o[x] = o[x] || 0; });
+        sum += o.net; n++; out.people.push(o);
+      });
+      out.depts.push({ name: t.name, total: total, off: total !== null && Math.abs(total - sum) > Math.max(1, n) });
+    });
+    return out;
+  }
+  function paySum(l) { var o = { n: l.length, basic: 0, earned: 0, comm: 0, bonus: 0, ded: 0, net: 0 }; l.forEach(function (p) { ['basic', 'earned', 'comm', 'bonus', 'ded', 'net'].forEach(function (k) { o[k] += p[k]; }); }); return o; }
+
   return { F: F, FIELD: FIELD, GROUPS: GROUPS, DEPTS: DEPTS, KPIS: KPIS, KEYS: KEYS, DEFAULTS: DEFAULTS, groupOf: groupOf, isLead: isLead,
     addDays: addDays, addMonths: addMonths, diffDays: diffDays, parseDate: parseDate, isExample: isExample, endOf: endOf, pkg: pkg, live: live, norm: norm,
-    MODS: MODS, lvl: lvl, ATT: ATT, parseTime: parseTime, attType: attType, staff: staff, readAtt: readAtt, isOff: isOff, attDays: attDays, attHours: attHours, attSum: attSum, IH: IH,
+    MODS: MODS, VIEW: VIEW, lvl: lvl, TASK_TYPES: TASK_TYPES, TASK_MONTHS: TASK_MONTHS, TASK_YEAR: TASK_YEAR, readLists: readLists, readTasks: readTasks, filledTask: filled, taskSum: taskSum, taskMonth: taskMonth, readPay: readPay, paySum: paySum, ATT: ATT, parseTime: parseTime, attType: attType, staff: staff, readAtt: readAtt, isOff: isOff, attDays: attDays, attHours: attHours, attSum: attSum, IH: IH,
     settings: settings, grade: grade, points: points, renewalItems: renewalItems, tally: tally, people: people, kpi: kpi };
 })();
 
@@ -388,6 +451,20 @@ var Api = (function () {
   function strong(p) { need(String(p || '').length >= 4, 'الباسورد لازم يكون 4 حروف أو أرقام على الأقل'); need(String(p).length <= 200, 'الباسورد طويل زيادة'); }
   function setPw(st, u, p) { u.salt = st.uid(); u.hash = st.hash(p, u.salt); u.ver = (u.ver || 0) + 1; }
 
+  /* salaries */
+  var PAY_MIN = 8, PAY_TRIES = 5, PAY_WAIT = 15; // wrong tries before a wait, in minutes
+  function isPayOwner(st, me) { return me.role === 'admin' && !!st.payOwner && !!me.username && st.payOwner() === me.username; }
+  function payOwner(st, me) { need(isPayOwner(st, me)); }
+  function waitOf(st, x) { return x.until && x.until > st.ms() ? Math.ceil((x.until - st.ms()) / 60000) : 0; }
+  function tryPay(st, x, given, hold, msg) { // counts wrong tries, and clears the count on a right one
+    var w = waitOf(st, x); need(!w, 'اتكتب غلط ' + PAY_TRIES + ' مرات. جرّب تاني بعد ' + w + ' دقيقة');
+    if (st.hash(String(given || '').slice(0, 200), hold.salt) === hold.hash) { if (x.bad || x.until) { x.bad = 0; x.until = 0; st.savePay(x); } return; }
+    x.bad = (x.bad || 0) + 1; x.until = 0; if (x.bad >= PAY_TRIES) { x.bad = 0; x.until = st.ms() + PAY_WAIT * 60000; } st.savePay(x);
+    fail(x.until ? msg + '. القسم اتقفل ' + PAY_WAIT + ' دقيقة' : msg + '. باقي ' + (PAY_TRIES - x.bad) + ' محاولات');
+  }
+  function payKey(st, me, p, x) { var k = st.uid() + st.uid(); st.payPass(k, { u: me.username, s: String(p.token || ''), v: x.ver }); return k; } // tied to this login session
+  function teamOf(st, me, p) { need(Core.VIEW[p.team] && lvl(me, p.team)); need(st.hasBook(p.team), 'الشيت لسه مش مربوط'); return p.team; }
+
   var H = {
     data: function (st, me) {
       var rev = st.rev ? st.rev() : '';
@@ -412,7 +489,7 @@ var Api = (function () {
         inhouse: ih.map(function (r) { var o = {}; for (var k in r) if (k[0] !== '_') o[k] = r[k]; o.owner = ihOwner(me, r); o.doer = ihDoer(me, r); return o; }),
         ready: st.ready ? st.ready() : true, attUrl: L.attendance > 1 && (free(me) || Core.isLead(me.dept)) && st.attUrl ? st.attUrl() : '',
         options: st.options(), people: Core.people({ people: st.people(), clients: all }), settings: Core.settings(st.list('settings')),
-        sheetUrl: me.role === 'admin' ? st.sheetUrl() : ''
+        sheetUrl: me.role === 'admin' ? st.sheetUrl() : '', teams: ['graphic', 'motion'].filter(function (t) { return L[t] && st.hasBook && st.hasBook(t); }), pay: isPayOwner(st, me)
       };
     },
 
@@ -676,6 +753,42 @@ var Api = (function () {
       return res;
     },
 
+    /* ---- graphic and motion: read only, straight from the team's sheet ---- */
+    team: function (st, me, p) {
+      var t = teamOf(st, me, p), today = st.today(), m = p.m === undefined || p.m === '' ? Core.taskMonth(today) : +p.m; need(m >= 0 && m < 12 && m === Math.floor(m), 'الشهر غير صحيح');
+      var rev = st.rev ? st.rev(t) : '', lists = Core.readLists(st.teamLists(t));
+      return { team: t, m: m, rev: rev, today: today, at: st.now(), people: lists.people, tasks: Core.readTasks(st.teamRows(t, m), lists, today), urls: me.role === 'admin' ? st.teamUrls(t) : [] };
+    },
+    teamYear: function (st, me, p) { // points per month and person; kept until the sheet changes
+      var t = teamOf(st, me, p);
+      return st.memo('year:' + t, st.rev ? st.rev(t) : '', function () {
+        var lists = Core.readLists(st.teamLists(t));
+        return { team: t, months: Core.TASK_MONTHS.map(function (_, m) {
+          var l = Core.readTasks(st.teamRows(t, m), lists, st.today()), s = Core.taskSum(l), who = {};
+          l.forEach(function (x) { if (x.done && x.who) who[x.who] = Math.round(((who[x.who] || 0) + (x.kpi || 0)) * 1000) / 1000; });
+          return { tasks: s.tasks, done: s.done, kpi: Math.round(s.kpi * 1000) / 1000, who: who };
+        }) };
+      });
+    },
+
+    /* ---- salaries: one account only, behind a second password. Nothing is read from the sheet before it is accepted. ---- */
+    payState: function (st, me) { payOwner(st, me); var x = st.pay(); return { ready: st.hasBook('pay'), set: !!x.hash, wait: waitOf(st, x) }; },
+    paySet: function (st, me, p) {
+      payOwner(st, me); var x = st.pay(), u = st.user(me.username), next = String(p.next || '');
+      if (x.hash) tryPay(st, x, p.old, x, 'باسورد المرتبات الحالي غلط'); else tryPay(st, x, p.old, u, 'باسورد الدخول غلط');
+      need(next.length >= PAY_MIN, 'باسورد المرتبات لازم يكون ' + PAY_MIN + ' حروف أو أرقام على الأقل'); need(next.length <= 200, 'الباسورد طويل زيادة');
+      need(!u || st.hash(next, u.salt) !== u.hash, 'لازم يكون مختلف عن باسورد الدخول');
+      x.salt = st.uid(); x.hash = st.hash(next, x.salt); x.ver = (x.ver || 0) + 1; st.savePay(x);
+      return { key: payKey(st, me, p, x) };
+    },
+    payOpen: function (st, me, p) { payOwner(st, me); var x = st.pay(); need(x.hash, 'اعمل باسورد المرتبات الأول'); tryPay(st, x, p.password, x, 'باسورد المرتبات غلط'); return { key: payKey(st, me, p, x) }; },
+    payLock: function (st, me, p) { payOwner(st, me); if (p.key) st.payPass(String(p.key), null); return {}; },
+    payData: function (st, me, p) {
+      payOwner(st, me); var k = p.key && st.payPass(String(p.key)), x = st.pay();
+      if (!k || k.u !== me.username || k.s !== String(p.token || '') || k.v !== x.ver) { var e = new Error('اكتب باسورد المرتبات'); e.user = true; e.code = 'pay'; throw e; }
+      var rev = st.rev ? st.rev('pay') : '', d = Core.readPay(st.payTabs()); d.rev = rev; d.at = st.now(); d.url = st.payUrl(); return d;
+    },
+
     users: function (st, me) { need(me.role === 'admin'); return { users: st.users().map(publicUser) }; },
     userSave: function (st, me, p) {
       need(me.role === 'admin');
@@ -689,7 +802,7 @@ var Api = (function () {
       u.dept = p.role === 'member' ? p.dept : ''; u.person = p.role === 'member' ? clip(p.person, 120) : '';
       if (p.role === 'admin') { u.perms = null; u.scope = 'own'; } else {
         var perms = {}, given = p.perms || {}, cos = st.options().company || [];
-        Object.keys(Core.MODS).forEach(function (m) { var v = m in given ? +given[m] : p.role === 'member' ? 2 : 0; perms[m] = v === 1 || v === 2 ? v : 0; });
+        Object.keys(Core.MODS).forEach(function (m) { var v = m in given ? +given[m] : p.role === 'member' && !Core.VIEW[m] ? 2 : 0; perms[m] = v === 1 || v === 2 ? (Core.VIEW[m] ? 1 : v) : 0; });
         need(Object.keys(perms).some(function (m) { return perms[m]; }), 'اختار قسم واحد على الأقل يشوفه في السيستم');
         u.scope = p.scope === 'all' ? 'all' : Array.isArray(p.scope) ? cos.filter(function (c) { return p.scope.indexOf(c) >= 0; }) : 'own';
         need(p.scope === 'own' || p.scope === undefined || u.scope === 'all' || u.scope.length, 'اختار شركة واحدة على الأقل');
@@ -733,7 +846,7 @@ var Api = (function () {
 })();
 
 /* ===== Google Sheet store + web entry points ===== */
-var CFG = { CLIENTS: 'Clients Master', LISTS: 'Lists', TZ: 'Africa/Cairo', SESSION_SEC: 21600, SYNC_SEC: 45 };
+var CFG = { CLIENTS: 'Clients Master', LISTS: 'Lists', TZ: 'Africa/Cairo', SESSION_SEC: 21600, SYNC_SEC: 45, PAY_SEC: 1800 };
 var TABS = {
   requests: ['Requests', ['id', 'clientId', 'brand', 'group', 'fromGroup', 'type', 'title', 'details', 'priority', 'assignee', 'leader', 'by', 'byName', 'created', 'due', 'status', 'delivered', 'accepted', 'revisions', 'link']],
   renewals: ['Renewals', ['id', 'clientId', 'brand', 'type', 'cycleEnd', 'decided', 'duration', 'newStart', 'newEnd', 'collected', 'reason', 'source', 'by', 'amtl', 'am', 'mtl', 'mb', 'stl', 'sm', 'setl', 'seo', 'gtl', 'gd']],
@@ -768,6 +881,7 @@ function setup() {
   SheetStore().refreshStaff();
   Logger.log('شيت الأذونات والغياب والريموت: ' + att.getUrl());
   var admins = SheetStore().users().filter(function (u) { return u.role === 'admin' && u.active !== false; });
+  if (admins.length === 1 && !props.getProperty('PAY_OWNER')) props.setProperty('PAY_OWNER', admins[0].username); // the only account that ever sees the salaries
   if (!admins.length) resetAdmin(); else Logger.log('الإعداد اتحدّث. يوزرات الإدارة زي ما هي: ' + admins.map(function (u) { return u.username; }).join('، '));
 }
 
@@ -794,10 +908,26 @@ function attendanceBook_(props) {
 /* Any change typed in either sheet marks the data as new, and open pages pick it up within seconds. */
 function watchSheets_(books) {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'onSheetChange') ScriptApp.deleteTrigger(t); });
-  books.forEach(function (b) { ScriptApp.newTrigger('onSheetChange').forSpreadsheet(b.getId()).onChange().create(); });
+  var links = JSON.parse(PropertiesService.getScriptProperties().getProperty('BOOKS') || '{}'), ids = books.map(function (b) { return b.getId(); });
+  for (var k in links) ids = ids.concat(links[k]);
+  ids.forEach(function (id) { ScriptApp.newTrigger('onSheetChange').forSpreadsheet(id).onChange().create(); });
 }
-function onSheetChange() { bump_(); }
-function bump_() { var c = CacheService.getScriptCache(); c.put('rev', String(new Date().getTime()) + Math.random().toString(36).slice(2, 6), 21600); c.remove('synced'); }
+function onSheetChange(e) { // the graphic, motion and salary files only mark their own section
+  var id = e && e.source ? e.source.getId() : '', links = JSON.parse(PropertiesService.getScriptProperties().getProperty('BOOKS') || '{}');
+  for (var k in links) if (links[k].indexOf(id) >= 0) return CacheService.getScriptCache().put('rev:' + k, mark_(), 21600);
+  bump_();
+}
+function mark_() { return String(new Date().getTime()) + Math.random().toString(36).slice(2, 6); }
+
+/* Links the graphic, motion and salary files by their IDs, kept in the script properties and never in this file. Run setup after it. */
+function linkBooks(o) { // { graphic: [tasks, lists], motion: [tasks, lists], pay: [salaries] }
+  var props = PropertiesService.getScriptProperties(), old = JSON.parse(props.getProperty('BOOKS') || '{}');
+  for (var k in o) { o[k].forEach(function (id) { SpreadsheetApp.openById(id); }); old[k] = o[k]; }
+  props.setProperty('BOOKS', JSON.stringify(old));
+}
+/* Run from the editor if the salaries password is lost: the section then asks its owner for a new one. */
+function resetPayPassword() { var p = PropertiesService.getScriptProperties(), x = JSON.parse(p.getProperty('PAY') || '{}'); p.setProperty('PAY', JSON.stringify({ ver: x.ver || 0 })); Logger.log('باسورد المرتبات اتشال. افتح القسم من السيستم واعمل واحد جديد'); }
+function bump_() { var c = CacheService.getScriptCache(); c.put('rev', mark_(), 21600); c.remove('synced'); }
 
 /* Run from the editor if the admin password is lost. */
 function resetAdmin() {
@@ -831,19 +961,24 @@ function headerRow_(sh) {
 
 function SheetStore() {
   var props = PropertiesService.getScriptProperties(), cache = CacheService.getScriptCache();
-  var ss = SpreadsheetApp.openById(props.getProperty('SHEET_ID')), tz = ss.getSpreadsheetTimeZone();
+  var main = null, zone = ''; // opened on first use: the team and salary sections never need it
   var attId = props.getProperty('ATT_SHEET_ID'), att = null;
   var mem = {}, cl = null, lists = null, opts = null;
 
+  function book() { return main || (main = SpreadsheetApp.openById(props.getProperty('SHEET_ID'))); }
+  function tz() { return zone || (zone = book().getSpreadsheetTimeZone()); }
+  var books = JSON.parse(props.getProperty('BOOKS') || '{}'), openB = {}; // { graphic: [tasks, lists], motion: [tasks, lists], pay: [salaries] }, filled by linkBooks
+  function other(k, i) { var id = (books[k] || [])[i]; if (!id) throw new Error('الشيت مش مربوط: ' + k); return openB[id] || (openB[id] = SpreadsheetApp.openById(id)); }
+  function plain(grid, z) { return grid.map(function (r) { return r.map(function (v) { return v instanceof Date ? Utilities.formatDate(v, z, 'yyyy-MM-dd') : v; }); }); }
   function attBook() { return att || (att = SpreadsheetApp.openById(attId)); }
-  function ready() { return !!attId && !!ss.getSheetByName(TABS.inhouse[0]); } // false until setup is run again after an update
-  function tab(t) { var sh = (t === 'attendance' ? attBook() : ss).getSheetByName(TABS[t][0]); if (!sh) throw new Error('شغّل setup الأول: ' + TABS[t][0]); return sh; }
-  function text(v, z) { return v instanceof Date ? Utilities.formatDate(v, z || tz, v.getFullYear() < 1901 ? 'HH:mm' : 'yyyy-MM-dd') : String(v === null || v === undefined ? '' : v).trim(); }
+  function ready() { return !!attId && !!book().getSheetByName(TABS.inhouse[0]); } // false until setup is run again after an update
+  function tab(t) { var sh = (t === 'attendance' ? attBook() : book()).getSheetByName(TABS[t][0]); if (!sh) throw new Error('شغّل setup الأول: ' + TABS[t][0]); return sh; }
+  function text(v, z) { return v instanceof Date ? Utilities.formatDate(v, z || tz(), v.getFullYear() < 1901 ? 'HH:mm' : 'yyyy-MM-dd') : String(v === null || v === undefined ? '' : v).trim(); }
   function safe(v) { v = v === null || v === undefined ? '' : String(v); return /^[=+\-@]/.test(v) ? ' ' + v : v; } // own tabs are plain text
 
   function clientSheet() {
     if (cl) return cl;
-    var sh = ss.getSheetByName(CFG.CLIENTS); if (!sh) throw new Error('تبويب ' + CFG.CLIENTS + ' مش موجود');
+    var sh = book().getSheetByName(CFG.CLIENTS); if (!sh) throw new Error('تبويب ' + CFG.CLIENTS + ' مش موجود');
     var hr = headerRow_(sh), heads = sh.getRange(hr, 1, 1, sh.getLastColumn()).getValues()[0].map(Core.norm), col = {};
     Core.F.forEach(function (f) { var i = heads.indexOf(Core.norm(f.header)); if (i >= 0) col[f.key] = i + 1; });
     if (!col.id || !col.name || !col.brand) throw new Error('عناوين أساسية ناقصة في ' + CFG.CLIENTS);
@@ -875,7 +1010,7 @@ function SheetStore() {
 
   function cell(key, v) { // value as the clients sheet expects it
     if (v === '') return '';
-    if (Core.FIELD[key].type === 'date') return Utilities.parseDate(v, tz, 'yyyy-MM-dd');
+    if (Core.FIELD[key].type === 'date') return Utilities.parseDate(v, tz(), 'yyyy-MM-dd');
     if (key === 'duration') return +v;
     return /^[=+\-@]/.test(v) ? "'" + v : v;
   }
@@ -900,7 +1035,7 @@ function SheetStore() {
   }
   function listCols() {
     if (lists) return lists;
-    var v = ss.getSheetByName(CFG.LISTS).getDataRange().getValues(), o = {};
+    var v = book().getSheetByName(CFG.LISTS).getDataRange().getValues(), o = {};
     v[0].forEach(function (h, j) { o[Core.norm(h)] = { col: j + 1, vals: v.slice(1).map(function (r) { return text(r[j]); }).filter(String) }; });
     return (lists = o);
   }
@@ -936,7 +1071,23 @@ function SheetStore() {
     setClientId: function (c, id) { var s = clientSheet(); s.sh.getRange(c._row, s.col.id).setValue(id); },
     setRowId: function (t, r, id) { tab(t).getRange(r._row, 1).setValue(id); r.id = id; },
     ready: ready, attUrl: function () { return attId ? attBook().getUrl() : ''; },
-    rev: function () { return cache.get('rev') || ''; },
+    rev: function (k) { return cache.get(k ? 'rev:' + k : 'rev') || ''; },
+    hasBook: function (k) { return !!(books[k] && books[k].length); },
+    teamLists: function (t) { var b = other(t, 1), sh = b.getSheetByName('Main'); return sh.getRange(1, 1, Math.min(sh.getMaxRows(), 502), 14).getValues(); },
+    teamRows: function (t, m) { // rows somebody filled; the type and the checkboxes sit on empty rows too
+      var b = other(t, 0), name = 'Tasks ' + Core.TASK_MONTHS[m], sh = b.getSheetByName(name); if (!sh) throw new Error('تبويب ' + name + ' مش موجود');
+      var n = sh.getLastRow() - 2; if (n < 1) return [];
+      var v = sh.getRange(3, 1, n, 22).getValues(), hit = []; v.forEach(function (r, i) { if (Core.filledTask(r)) hit.push(i); }); if (!hit.length) return [];
+      var z = b.getSpreadsheetTimeZone(), first = hit[0], k = sh.getRange(3 + first, 11, hit[hit.length - 1] - first + 1, 3).getFormulas();
+      return hit.map(function (i) { return { n: i + 3, v: plain([v[i]], z)[0], k: k[i - first] }; });
+    },
+    teamUrls: function (t) { return [other(t, 0).getUrl(), other(t, 1).getUrl()]; },
+    memo: function (key, rev, make) { var c = cache.get('memo:' + key), o = c && JSON.parse(c); if (o && o.rev === rev) return o.d; var d = make(); try { cache.put('memo:' + key, JSON.stringify({ rev: rev, d: d }), 1800); } catch (e) { /* over the cache's size: read again next time */ } return d; },
+    payOwner: function () { return props.getProperty('PAY_OWNER') || ''; },
+    pay: function () { return JSON.parse(props.getProperty('PAY') || '{}'); }, savePay: function (x) { props.setProperty('PAY', JSON.stringify(x)); },
+    payPass: function (k, v) { k = 'pay:' + k.slice(0, 100); if (v === undefined) { var s = cache.get(k); return s ? JSON.parse(s) : null; } if (v === null) cache.remove(k); else cache.put(k, JSON.stringify(v), CFG.PAY_SEC); },
+    payTabs: function () { var b = other('pay', 0), z = b.getSpreadsheetTimeZone(); return b.getSheets().map(function (sh) { return { name: sh.getName(), v: plain(sh.getDataRange().getValues(), z) }; }); },
+    payUrl: function () { return other('pay', 0).getUrl(); }, ms: function () { return new Date().getTime(); },
     syncStaff: syncStaff, refreshStaff: function () { syncStaff(Core.staff(Core.people({ people: this.people(), clients: list('clients') }))); },
     nextId: function (t, pre) {
       var m = 0; list(t).forEach(function (r) { var x = String(r.id || ''); if (x.indexOf(pre) === 0) m = Math.max(m, parseInt(x.slice(pre.length), 10) || 0); });
@@ -956,7 +1107,7 @@ function SheetStore() {
     people: function () { var o = {}; Core.DEPTS.forEach(function (d) { var L = listCols()[Core.norm(Core.FIELD[d].header)]; o[d] = L ? L.vals : []; }); return o; },
     addPerson: function (d, name) {
       var L = listCols()[Core.norm(Core.FIELD[d].header)]; if (!L) return;
-      var sh = ss.getSheetByName(CFG.LISTS), v = sh.getRange(2, L.col, 39, 1).getValues(), i = 0; while (i < 39 && text(v[i][0])) i++;
+      var sh = book().getSheetByName(CFG.LISTS), v = sh.getRange(2, L.col, 39, 1).getValues(), i = 0; while (i < 39 && text(v[i][0])) i++;
       if (i === 39) { var e = new Error('عمود ' + Core.FIELD[d].label + ' في Lists مليان'); e.user = true; throw e; }
       sh.getRange(i + 2, L.col).setValue(cell('name', name)); L.vals.push(name); SpreadsheetApp.flush();
     },
@@ -978,7 +1129,7 @@ function SheetStore() {
     tries: function (u, v) { var k = 'try:' + Utilities.base64Encode(u, Utilities.Charset.UTF_8); if (v === undefined) return +cache.get(k) || 0; cache.put(k, String(v), 1800); },
     today: function () { return Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd'); },
     now: function () { return Utilities.formatDate(new Date(), CFG.TZ, 'yyyy-MM-dd HH:mm'); },
-    sheetUrl: function () { return ss.getUrl(); },
+    sheetUrl: function () { return book().getUrl(); },
     synced: function (set) { if (set) cache.put('synced', '1', CFG.SYNC_SEC); return !!cache.get('synced'); }
   };
 }
@@ -990,10 +1141,11 @@ function doPost(e) {
     var p = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     if (p.action === 'pulse') { // asked every few seconds by open pages: reads the cache only
       var pc = CacheService.getScriptCache(), alive = p.token && pc.get('sess:' + String(p.token).slice(0, 100));
-      return out_(alive ? { ok: true, rev: pc.get('rev') || '' } : { ok: false, code: 'auth', error: 'سجّل دخولك من جديد' });
+      var rv = pc.getAll(['rev', 'rev:graphic', 'rev:motion', 'rev:pay']);
+      return out_(alive ? { ok: true, rev: rv.rev || '', revs: { graphic: rv['rev:graphic'] || '', motion: rv['rev:motion'] || '', pay: rv['rev:pay'] || '' } } : { ok: false, code: 'auth', error: 'سجّل دخولك من جديد' });
     }
     var st = SheetStore();
-    var reads = { kpi: 1, users: 1, logout: 1 };
+    var reads = { kpi: 1, users: 1, logout: 1, team: 1, teamYear: 1, payState: 1, payData: 1, payLock: 1 }, quiet = { data: 1, login: 1, password: 1, paySet: 1, payOpen: 1 };
     if (p.action === 'data' && st.synced()) st.skipSync = true; // renewals were checked seconds ago: plain read, no lock
     else if (!reads[p.action]) {
       lock = LockService.getScriptLock();
@@ -1001,7 +1153,7 @@ function doPost(e) {
     }
     var r = Api.handle(st, p) || {};
     SpreadsheetApp.flush();
-    if (['data', 'login', 'password', 'logout', 'kpi', 'users'].indexOf(p.action) < 0) bump_();
+    if (!reads[p.action] && !quiet[p.action]) bump_();
     if (p.action === 'data' && !st.skipSync) st.synced(true);
     r.ok = true; return out_(r);
   } catch (err) {

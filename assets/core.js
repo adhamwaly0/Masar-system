@@ -143,10 +143,12 @@ var Core = (function () {
   }
 
   /* ---------- sections of the system, and what a user may do in each: 0 hidden, 1 view, 2 edit ---------- */
-  var MODS = { clients: 'العملاء', requests: 'الطلبات', renewals: 'التجديدات', inhouse: 'الإن هاوس', attendance: 'الأذونات والغياب', kpi: 'KPI' };
+  var MODS = { clients: 'العملاء', requests: 'الطلبات', renewals: 'التجديدات', inhouse: 'الإن هاوس', attendance: 'الأذونات والغياب', kpi: 'KPI', graphic: 'تاسكات الجرافيك', motion: 'تاسكات الموشن' };
+  var VIEW = { graphic: 1, motion: 1 }; // read from the teams' own sheets: view only, and hidden until the admin opens them for a user
   function lvl(me, m) {
     if (me.role === 'admin') return 2;
     var p = me.perms || {};
+    if (VIEW[m]) return +p[m] ? 1 : 0;
     return m in p ? +p[m] || 0 : me.dept ? 2 : 0; // a job holder keeps the job's own rules unless a section was limited
   }
 
@@ -255,9 +257,70 @@ var Core = (function () {
     return { from: from, to: to, company: company, rows: rows };
   }
 
+  /* ---------- graphic and motion tasks ----------
+   * Both teams fill the same layout, one tab per month. Column letters: see TASK. The points follow the sheet's own formula:
+   * No x Factor 1 x Factor 2, where a blank No or Factor 2 counts as 1, and types marked "Ignore No" are not multiplied. */
+  var TASK = ['by', 'who', 'company', 'link', 'client', 'site', 'date', 'notes', 'dl', 'no', 'f1', 'f2', 'kpi', 'forum', 'prio', 'size', 'folder', 'dept', 'part', 'done', 'agree', 'type'];
+  var TASK_TYPES = ['Private', 'Drop Shipping', 'Oman'], TASK_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], TASK_YEAR = 2027;
+  function blank(v) { return v === '' || v === null || v === undefined; }
+  function numOf(v) { if (blank(v)) return null; if (typeof v === 'number') return v; var x = +String(v).replace(/[,%\s]/g, ''); return isNaN(x) || !/\d/.test(String(v)) ? null : x; }
+  function filled(v) { return TASK.some(function (k, i) { return ['f1', 'kpi', 'part', 'done', 'agree', 'type'].indexOf(k) < 0 && !blank(v[i]); }); } // the type and the checkboxes are there on empty rows too
+  function readLists(g) { // the lists file: names in C, points per task type in F:J, headers in row 2
+    var kinds = {}, heads = (g[1] || []).map(norm);
+    g.slice(2).forEach(function (r) { if (!blank(r[5])) kinds[norm(r[5])] = { name: String(r[5]).trim(), f: { 6: numOf(r[6]), 7: numOf(r[7]), 8: numOf(r[8]) }, total: r[9] === true || norm(r[9]) === 'true' }; });
+    return { people: g.slice(2).map(function (r) { return blank(r[2]) ? '' : String(r[2]).trim(); }).filter(String), kinds: kinds, col: function (type) { var i = heads.indexOf(norm(type)); return i >= 6 && i <= 8 ? i : -1; } };
+  }
+  /* rows: [{ n: row number, v: values A..V, k: formulas of K..M }]. Factors come straight from the lists file, so a change there counts at once. A number typed over a formula wins. */
+  function readTasks(rows, lists, today) {
+    return rows.filter(function (r) { return filled(r.v); }).map(function (r) {
+      var t = { row: r.n }, k = r.k || []; TASK.forEach(function (key, i) { t[key] = blank(r.v[i]) ? '' : typeof r.v[i] === 'string' ? r.v[i].trim() : r.v[i]; });
+      ['part', 'done', 'agree'].forEach(function (x) { t[x] = t[x] === true || norm(t[x]) === 'true'; });
+      ['by', 'who', 'company', 'client', 'forum', 'type', 'prio', 'size', 'dept', 'dl', 'notes', 'link', 'site', 'folder'].forEach(function (x) { t[x] = String(t[x]); });
+      lists.people.some(function (p) { if (norm(p) === norm(t.who)) { t.who = p; return true; } return false; });
+      var kind = lists.kinds[norm(t.forum)], c = lists.col(t.type), live = kind && c > 0 ? kind.f[c] : null;
+      t.f1 = k[0] === '' ? numOf(t.f1) : live;
+      var no = numOf(t.no), f2 = numOf(t.f2), q = kind && kind.total ? 1 : no === null ? 1 : no;
+      t.kpi = k[2] === '' && numOf(t.kpi) !== null ? numOf(t.kpi) : t.f1 === null || !t.forum ? null : Math.round(q * t.f1 * (f2 === null ? 1 : f2) * 1000) / 1000;
+      t.no = no; t.f2 = f2; t.date = parseDate(t.date);
+      var d = numOf((t.dl.match(/\d+/) || [''])[0]); t.due = t.date && d !== null ? addDays(t.date, d) : ''; t.late = !t.done && !!t.due && t.due < today;
+      t.gap = [!t.who && 'who', !t.forum ? 'forum' : t.kpi === null && 'factor', !t.date && 'date'].filter(Boolean);
+      return t;
+    });
+  }
+  function taskSum(l) { // the same count as the KPI tab of the sheet: points of tasks marked Done only
+    var o = { tasks: l.length, done: 0, late: 0, kpi: 0, wait: 0, by: {} }; TASK_TYPES.forEach(function (t) { o.by[t] = 0; });
+    l.forEach(function (t) { if (t.late) o.late++; if (t.done) { o.done++; o.kpi += t.kpi || 0; if (t.type in o.by) o.by[t.type] += t.kpi || 0; } else o.wait += t.kpi || 0; });
+    return o;
+  }
+  function taskMonth(today) { var y = +today.slice(0, 4); return y < TASK_YEAR ? 0 : y > TASK_YEAR ? 11 : +today.slice(5, 7) - 1; }
+
+  /* ---------- salaries ---------- one tab per department; the columns differ between tabs, so they are found by their header */
+  var PAY = { name: 'name', pos: 'position', basic: 'basic', days: 'working days', earned: 'earned basic', ach: 'achievement %', cont: 'continuity', renew: 'renewal', comm: 'commission', bdays: 'bonus days', bonus: 'bonus value', ddays: 'deduction days', ded: 'deduction value', net: 'net salary', notes: 'notes' };
+  function readPay(tabs) { // [{ name, v: grid }]
+    var out = { month: '', days: 30, depts: [], people: [] };
+    tabs.forEach(function (t) {
+      var hr = -1, heads; t.v.slice(0, 12).some(function (r, i) { var h = r.map(norm); if (h.indexOf(PAY.name) >= 0 && h.indexOf(PAY.net) >= 0) { hr = i; heads = h; return true; } return false; });
+      if (hr < 0) { // the Summary tab: month and days per month
+        t.v.slice(0, 6).forEach(function (r, i) { var h = r.map(norm), m = h.indexOf('month'), d = h.indexOf('days per month'), n = t.v[i + 1] || []; if (m >= 0 && !blank(n[m])) out.month = String(n[m]); if (d >= 0 && numOf(n[d])) out.days = numOf(n[d]); });
+        return;
+      }
+      var total = null; t.v.slice(0, hr).forEach(function (r, i) { var c = r.map(norm).indexOf('total net'); if (c >= 0) total = numOf((t.v[i + 1] || [])[c]); });
+      var col = {}, sum = 0, n = 0; for (var k in PAY) col[k] = heads.indexOf(PAY[k]);
+      t.v.slice(hr + 1).forEach(function (r, i) {
+        var o = { dept: t.name, row: hr + 2 + i }; for (var k in col) { var v = col[k] < 0 ? '' : r[col[k]]; o[k] = ['name', 'pos', 'notes'].indexOf(k) >= 0 ? (blank(v) ? '' : String(v).trim()) : col[k] < 0 ? null : numOf(v); }
+        if (!o.name && !o.basic && !o.net) return;
+        ['basic', 'earned', 'comm', 'bonus', 'ded', 'net'].forEach(function (x) { o[x] = o[x] || 0; });
+        sum += o.net; n++; out.people.push(o);
+      });
+      out.depts.push({ name: t.name, total: total, off: total !== null && Math.abs(total - sum) > Math.max(1, n) });
+    });
+    return out;
+  }
+  function paySum(l) { var o = { n: l.length, basic: 0, earned: 0, comm: 0, bonus: 0, ded: 0, net: 0 }; l.forEach(function (p) { ['basic', 'earned', 'comm', 'bonus', 'ded', 'net'].forEach(function (k) { o[k] += p[k]; }); }); return o; }
+
   return { F: F, FIELD: FIELD, GROUPS: GROUPS, DEPTS: DEPTS, KPIS: KPIS, KEYS: KEYS, DEFAULTS: DEFAULTS, groupOf: groupOf, isLead: isLead,
     addDays: addDays, addMonths: addMonths, diffDays: diffDays, parseDate: parseDate, isExample: isExample, endOf: endOf, pkg: pkg, live: live, norm: norm,
-    MODS: MODS, lvl: lvl, ATT: ATT, parseTime: parseTime, attType: attType, staff: staff, readAtt: readAtt, isOff: isOff, attDays: attDays, attHours: attHours, attSum: attSum, IH: IH,
+    MODS: MODS, VIEW: VIEW, lvl: lvl, TASK_TYPES: TASK_TYPES, TASK_MONTHS: TASK_MONTHS, TASK_YEAR: TASK_YEAR, readLists: readLists, readTasks: readTasks, filledTask: filled, taskSum: taskSum, taskMonth: taskMonth, readPay: readPay, paySum: paySum, ATT: ATT, parseTime: parseTime, attType: attType, staff: staff, readAtt: readAtt, isOff: isOff, attDays: attDays, attHours: attHours, attSum: attSum, IH: IH,
     settings: settings, grade: grade, points: points, renewalItems: renewalItems, tally: tally, people: people, kpi: kpi };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

@@ -122,6 +122,20 @@ var Api = (function () {
   function strong(p) { need(String(p || '').length >= 4, 'الباسورد لازم يكون 4 حروف أو أرقام على الأقل'); need(String(p).length <= 200, 'الباسورد طويل زيادة'); }
   function setPw(st, u, p) { u.salt = st.uid(); u.hash = st.hash(p, u.salt); u.ver = (u.ver || 0) + 1; }
 
+  /* salaries */
+  var PAY_MIN = 8, PAY_TRIES = 5, PAY_WAIT = 15; // wrong tries before a wait, in minutes
+  function isPayOwner(st, me) { return me.role === 'admin' && !!st.payOwner && !!me.username && st.payOwner() === me.username; }
+  function payOwner(st, me) { need(isPayOwner(st, me)); }
+  function waitOf(st, x) { return x.until && x.until > st.ms() ? Math.ceil((x.until - st.ms()) / 60000) : 0; }
+  function tryPay(st, x, given, hold, msg) { // counts wrong tries, and clears the count on a right one
+    var w = waitOf(st, x); need(!w, 'اتكتب غلط ' + PAY_TRIES + ' مرات. جرّب تاني بعد ' + w + ' دقيقة');
+    if (st.hash(String(given || '').slice(0, 200), hold.salt) === hold.hash) { if (x.bad || x.until) { x.bad = 0; x.until = 0; st.savePay(x); } return; }
+    x.bad = (x.bad || 0) + 1; x.until = 0; if (x.bad >= PAY_TRIES) { x.bad = 0; x.until = st.ms() + PAY_WAIT * 60000; } st.savePay(x);
+    fail(x.until ? msg + '. القسم اتقفل ' + PAY_WAIT + ' دقيقة' : msg + '. باقي ' + (PAY_TRIES - x.bad) + ' محاولات');
+  }
+  function payKey(st, me, p, x) { var k = st.uid() + st.uid(); st.payPass(k, { u: me.username, s: String(p.token || ''), v: x.ver }); return k; } // tied to this login session
+  function teamOf(st, me, p) { need(Core.VIEW[p.team] && lvl(me, p.team)); need(st.hasBook(p.team), 'الشيت لسه مش مربوط'); return p.team; }
+
   var H = {
     data: function (st, me) {
       var rev = st.rev ? st.rev() : '';
@@ -146,7 +160,7 @@ var Api = (function () {
         inhouse: ih.map(function (r) { var o = {}; for (var k in r) if (k[0] !== '_') o[k] = r[k]; o.owner = ihOwner(me, r); o.doer = ihDoer(me, r); return o; }),
         ready: st.ready ? st.ready() : true, attUrl: L.attendance > 1 && (free(me) || Core.isLead(me.dept)) && st.attUrl ? st.attUrl() : '',
         options: st.options(), people: Core.people({ people: st.people(), clients: all }), settings: Core.settings(st.list('settings')),
-        sheetUrl: me.role === 'admin' ? st.sheetUrl() : ''
+        sheetUrl: me.role === 'admin' ? st.sheetUrl() : '', teams: ['graphic', 'motion'].filter(function (t) { return L[t] && st.hasBook && st.hasBook(t); }), pay: isPayOwner(st, me)
       };
     },
 
@@ -410,6 +424,42 @@ var Api = (function () {
       return res;
     },
 
+    /* ---- graphic and motion: read only, straight from the team's sheet ---- */
+    team: function (st, me, p) {
+      var t = teamOf(st, me, p), today = st.today(), m = p.m === undefined || p.m === '' ? Core.taskMonth(today) : +p.m; need(m >= 0 && m < 12 && m === Math.floor(m), 'الشهر غير صحيح');
+      var rev = st.rev ? st.rev(t) : '', lists = Core.readLists(st.teamLists(t));
+      return { team: t, m: m, rev: rev, today: today, at: st.now(), people: lists.people, tasks: Core.readTasks(st.teamRows(t, m), lists, today), urls: me.role === 'admin' ? st.teamUrls(t) : [] };
+    },
+    teamYear: function (st, me, p) { // points per month and person; kept until the sheet changes
+      var t = teamOf(st, me, p);
+      return st.memo('year:' + t, st.rev ? st.rev(t) : '', function () {
+        var lists = Core.readLists(st.teamLists(t));
+        return { team: t, months: Core.TASK_MONTHS.map(function (_, m) {
+          var l = Core.readTasks(st.teamRows(t, m), lists, st.today()), s = Core.taskSum(l), who = {};
+          l.forEach(function (x) { if (x.done && x.who) who[x.who] = Math.round(((who[x.who] || 0) + (x.kpi || 0)) * 1000) / 1000; });
+          return { tasks: s.tasks, done: s.done, kpi: Math.round(s.kpi * 1000) / 1000, who: who };
+        }) };
+      });
+    },
+
+    /* ---- salaries: one account only, behind a second password. Nothing is read from the sheet before it is accepted. ---- */
+    payState: function (st, me) { payOwner(st, me); var x = st.pay(); return { ready: st.hasBook('pay'), set: !!x.hash, wait: waitOf(st, x) }; },
+    paySet: function (st, me, p) {
+      payOwner(st, me); var x = st.pay(), u = st.user(me.username), next = String(p.next || '');
+      if (x.hash) tryPay(st, x, p.old, x, 'باسورد المرتبات الحالي غلط'); else tryPay(st, x, p.old, u, 'باسورد الدخول غلط');
+      need(next.length >= PAY_MIN, 'باسورد المرتبات لازم يكون ' + PAY_MIN + ' حروف أو أرقام على الأقل'); need(next.length <= 200, 'الباسورد طويل زيادة');
+      need(!u || st.hash(next, u.salt) !== u.hash, 'لازم يكون مختلف عن باسورد الدخول');
+      x.salt = st.uid(); x.hash = st.hash(next, x.salt); x.ver = (x.ver || 0) + 1; st.savePay(x);
+      return { key: payKey(st, me, p, x) };
+    },
+    payOpen: function (st, me, p) { payOwner(st, me); var x = st.pay(); need(x.hash, 'اعمل باسورد المرتبات الأول'); tryPay(st, x, p.password, x, 'باسورد المرتبات غلط'); return { key: payKey(st, me, p, x) }; },
+    payLock: function (st, me, p) { payOwner(st, me); if (p.key) st.payPass(String(p.key), null); return {}; },
+    payData: function (st, me, p) {
+      payOwner(st, me); var k = p.key && st.payPass(String(p.key)), x = st.pay();
+      if (!k || k.u !== me.username || k.s !== String(p.token || '') || k.v !== x.ver) { var e = new Error('اكتب باسورد المرتبات'); e.user = true; e.code = 'pay'; throw e; }
+      var rev = st.rev ? st.rev('pay') : '', d = Core.readPay(st.payTabs()); d.rev = rev; d.at = st.now(); d.url = st.payUrl(); return d;
+    },
+
     users: function (st, me) { need(me.role === 'admin'); return { users: st.users().map(publicUser) }; },
     userSave: function (st, me, p) {
       need(me.role === 'admin');
@@ -423,7 +473,7 @@ var Api = (function () {
       u.dept = p.role === 'member' ? p.dept : ''; u.person = p.role === 'member' ? clip(p.person, 120) : '';
       if (p.role === 'admin') { u.perms = null; u.scope = 'own'; } else {
         var perms = {}, given = p.perms || {}, cos = st.options().company || [];
-        Object.keys(Core.MODS).forEach(function (m) { var v = m in given ? +given[m] : p.role === 'member' ? 2 : 0; perms[m] = v === 1 || v === 2 ? v : 0; });
+        Object.keys(Core.MODS).forEach(function (m) { var v = m in given ? +given[m] : p.role === 'member' && !Core.VIEW[m] ? 2 : 0; perms[m] = v === 1 || v === 2 ? (Core.VIEW[m] ? 1 : v) : 0; });
         need(Object.keys(perms).some(function (m) { return perms[m]; }), 'اختار قسم واحد على الأقل يشوفه في السيستم');
         u.scope = p.scope === 'all' ? 'all' : Array.isArray(p.scope) ? cos.filter(function (c) { return p.scope.indexOf(c) >= 0; }) : 'own';
         need(p.scope === 'own' || p.scope === undefined || u.scope === 'all' || u.scope.length, 'اختار شركة واحدة على الأقل');
