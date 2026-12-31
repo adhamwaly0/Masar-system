@@ -134,7 +134,6 @@ var Api = (function () {
     fail(x.until ? msg + '. القسم اتقفل ' + PAY_WAIT + ' دقيقة' : msg + '. باقي ' + (PAY_TRIES - x.bad) + ' محاولات');
   }
   function payKey(st, me, p, x) { var k = st.uid() + st.uid(); st.payPass(k, { u: me.username, s: String(p.token || ''), v: x.ver }); return k; } // tied to this login session
-  function payReady(today, k) { return Core.addDays(today, 15) >= Core.monthNext(k) + '-01'; } // from the middle of the month
   function payCheck(st, me, p) {
     payOwner(st, me); var k = p.key && st.payPass(String(p.key)), x = st.pay();
     if (!k || k.u !== me.username || k.s !== String(p.token || '') || k.v !== x.ver) { var e = new Error('اكتب باسورد المرتبات'); e.user = true; e.code = 'pay'; throw e; }
@@ -143,14 +142,29 @@ var Api = (function () {
     st.paySave(k, Core.payRows(d, st.now())); var b = Core.readArchive(st.payArchive())[k], s = Core.paySum(d.people);
     need(d.people.length ? b && b.people.length === d.people.length && Math.abs(Core.paySum(b.people).net - s.net) < 1 : !b, 'الشهر متحفظش صح، ومفيش حاجة اتمسحت من الشيت. جرّب تاني');
   }
-  /* The month in the salary sheet was changed by hand: the numbers are still the old month's at that moment, so they are saved under it. */
+  /* The month cell in Summary is a switch. The salary sheet shows one month; every other month is stored whole, cells and formulas.
+     Order: store the month that is open, read it back, and only then put the chosen one in its place. payStep is set while the
+     sheet is half way, so a run that stops is never mistaken for the month's real numbers and the next run finishes it. */
+  function sameTab(a, b) { return !!a && !!b && JSON.stringify(a.c) === JSON.stringify(b.c); }
+  function sameTabs(a, b) { return !!a && !!b && a.length === b.length && a.every(function (t, i) { return t.name === b[i].name && sameTab(t, b[i]); }); }
+  function payStore(st, g, k) { var d = Core.readPay(g); d.month = Core.monthLabel(k); payKeep(st, d, k); st.payPut(k, g); need(sameTabs(st.payGet(k), g), 'الشهر متحفظش صح'); }
   function payMoved(st) {
-    var k = Core.monthKey(st.payMonth()), was = st.paySeen(); if (!k || k === was) return; if (!was) return st.paySeen(k);
-    var a = Core.readArchive(st.payArchive()), d = Core.readPay(st.payTabs()); if (Core.monthKey(d.month) !== k) return;
-    function key(l) { return l.map(function (p) { return [p.dept, p.name, p.net].join('|'); }).sort().join('\n'); }
-    if (k > was) { if (!a[was] && d.people.length) { d.month = Core.monthLabel(was); payKeep(st, d, was); } }
-    else if (a[k] && key(a[k].people) === key(d.people)) st.paySave(k, []); // moved back at once: the month is open again
-    st.paySeen(k);
+    for (var turn = 0; turn < 6; turn++) { // the month may be changed again while one is loading
+      var want = Core.monthKey(st.payMonth()), have = st.paySeen(), half = st.payStep(), was = null; if (!want) return; if (!have) return st.paySeen(want); if (want === have && !half) return;
+      st.payBusy(true);
+      if (!half) {
+        try {
+          was = st.payGrids(); if (st.payFresh() !== have + ':' + Core.paySig(was)) for (var i = 0; i < 3 && !sameTabs(st.payGet(have), was); i++) { payStore(st, was, have); was = st.payGrids(); }
+        } catch (e) { st.payBusy(false); st.payMonth(Core.monthLabel(have)); throw e; } // nothing was changed yet: stay on the month that is open
+        st.payStep(have);
+      }
+      var saved = st.payGet(want), from = saved, base; if (!saved) { base = st.payKeys().filter(function (k) { return k < want; }).sort().pop(); from = base ? st.payGet(base) : null; }
+      if (from) st.payLoad(from, was && function (tab) { // called just before a tab is replaced: something typed after the save goes to its own month
+        var at = was.map(function (t) { return t.name; }).indexOf(tab.name); if (at >= 0 && !sameTab(was[at], tab)) { was[at] = tab; payStore(st, was, have); }
+      });
+      if (!saved) st.payClear(); // a month opened for the first time: the latest month before it, without its own entries
+      st.payFresh(saved ? '' : want + ':' + Core.paySig(st.payGrids())); st.paySeen(want); st.payStep(''); st.payBusy(false);
+    }
   }
   function monthSum(l) {
     var s = Core.taskSum(l), who = {}, r3 = function (v) { return Math.round(v * 1000) / 1000; };
@@ -478,14 +492,11 @@ var Api = (function () {
     payLock: function (st, me, p) { payOwner(st, me); if (p.key) st.payPass(String(p.key), null); return {}; },
     payData: function (st, me, p) {
       payCheck(st, me, p);
-      var rev = st.rev ? st.rev('pay') : '', d = Core.readPay(st.payTabs()); d.rev = rev; d.at = st.now(); d.url = st.payUrl(); d.archive = st.payArchive(); d.archUrl = st.payArchUrl(); if (!st.paySeen()) st.paySeen(Core.monthKey(d.month)); return d;
-    },
-    payNext: function (st, me, p) { // closes the open month and gets the same sheet ready for the next one
-      payCheck(st, me, p); var d = Core.readPay(st.payTabs()), k = Core.monthKey(d.month); need(k, 'اختار الشهر في تبويب Summary الأول');
-      need(p.month === k, 'الشهر في الشيت اتغيّر. راجع القسم وجرّب تاني'); var nx = Core.monthNext(k); need(payReady(st.today(), k), 'لسه بدري على شهر ' + Core.monthLabel(nx));
-      if (st.payStep() !== k) { need(d.people.length, 'مفيش موظفين في الشيت'); st.payCopy(d.month); payKeep(st, d, k); st.payStep(k); } // a retry after a failure half way goes straight to clearing
-      st.payClear(Core.monthLabel(nx)); st.paySeen(nx); st.payStep(''); st.payMark();
-      return { month: nx, left: Core.readPay(st.payTabs()).people.filter(function (x) { return x.comm || x.bonus || x.ded; }).map(function (x) { return x.name + ' (' + x.dept + ')'; }) };
+      for (var i = 0; ; i++) { // a month being switched is never read half way
+        st.paySettle(); var on = st.payStep() + st.paySeen(), rev = st.rev ? st.rev('pay') : '', d = Core.readPay(st.payTabs());
+        if (on === st.payStep() + st.paySeen() && (!st.paySeen() || st.paySeen() === Core.monthKey(d.month))) break; need(i < 3, 'الشيت بيبدّل الشهر دلوقتي. جرّب تاني بعد ثواني');
+      }
+      d.rev = rev; d.at = st.now(); d.url = st.payUrl(); d.archive = st.payArchive(); return d;
     },
 
     users: function (st, me) { need(me.role === 'admin'); return { users: st.users().map(publicUser) }; },
@@ -541,6 +552,6 @@ var Api = (function () {
     if (u.mustChange && p.action !== 'password' && p.action !== 'logout') { var m = new Error('غيّر الباسورد المؤقت الأول'); m.user = true; m.code = 'password'; throw m; }
     return run(st, u, p);
   }
-  return { handle: handle, run: run, setPw: setPw, sync: sync, payReady: payReady, payMoved: payMoved, FLOW: REQ_FLOW };
+  return { handle: handle, run: run, setPw: setPw, sync: sync, payMoved: payMoved, FLOW: REQ_FLOW };
 })();
 if (typeof module !== 'undefined') module.exports = Api;

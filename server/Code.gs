@@ -355,10 +355,23 @@ var Core = (function () {
       for (i = hr + 1; i < v.length; i++) if (f[i][c]) { cnt[f[i][c]] = (cnt[f[i][c]] || 0) + 1; if (!best || cnt[f[i][c]] > cnt[best]) best = f[i][c]; }
       if (best && cnt[best] > 1 && cnt[best] * 2 > named) { for (i = hr + 1; i < v.length; i++) if (f[i][c] !== best && (f[i][c] || !blank(v[i][c]) || !blank(v[i][nc]))) set.push([i + 1, best]); if (set.length) ops.push({ col: c + 1, clear: false, set: set }); return; }
       if (k === 'earned' || k === 'net') return;
-      var typed = false; for (i = hr + 1; i < v.length; i++) { x = f[i][c]; if (!x) { if (!blank(v[i][c])) typed = true; continue; } y = /R(\[|\d|C)/.test(x) ? x.replace(/[+-]\s*\d+(\.\d+)?\s*$/, '') : ''; if (y !== x) typed = true; if (y) set.push([i + 1, y]); }
+      var typed = false; for (i = hr + 1; i < v.length; i++) { x = f[i][c]; if (!x) { if (!blank(v[i][c])) typed = true; continue; } y = /R(\[|\d|C)|[A-Z]\$?\d/.test(x) ? x.replace(/[+-]\s*\d+(\.\d+)?\s*$/, '') : ''; if (y !== x) typed = true; if (y) set.push([i + 1, y]); }
       if (typed) ops.push({ col: c + 1, clear: true, set: set });
     });
     return { row: hr + 2, n: n, ops: ops };
+  }
+  /* What was typed or written in a tab, cell by cell: formulas as they are, typed text safe to write back ('…), dates as {t}. */
+  function payCells(v, f) {
+    var w = 0, out = v.map(function (r, i) { return r.map(function (x, j) {
+      var y = f[i][j] || (x instanceof Date ? { t: x.getTime() } : typeof x === 'string' && (/^[=+\-']/.test(x) || /\d/.test(x) || /^(true|false)$/i.test(x)) ? "'" + x : x === null || x === undefined ? '' : x); if (y !== '') w = Math.max(w, j + 1); return y; }); });
+    while (out.length && out[out.length - 1].every(function (x) { return x === ''; })) out.pop();
+    return out.map(function (r) { return r.slice(0, w); });
+  }
+  function payMonthAt(v) { // the month cell of the Summary tab, [row, column] from 0
+    for (var i = 0; i < Math.min(6, v.length - 1); i++) { var h = v[i].map(norm); if (h.indexOf('month') >= 0 && h.indexOf('days per month') >= 0) return [i + 1, h.indexOf('month')]; } return null;
+  }
+  function paySig(tabs) { // a short fingerprint, to tell a month nobody has touched
+    var s = JSON.stringify(tabs.map(function (t) { return [t.name, t.c]; })), a = 5381, b = 52711; for (var i = 0; i < s.length; i++) { a = (a * 33 ^ s.charCodeAt(i)) >>> 0; b = (b * 31 + s.charCodeAt(i)) >>> 0; } return s.length + '.' + a + '.' + b;
   }
   function payMerge(months) { // several months in one list: one entry per person and department, amounts added up
     var by = {}, out = []; months.forEach(function (d) { d.people.forEach(function (p) {
@@ -373,7 +386,7 @@ var Core = (function () {
 
   return { F: F, FIELD: FIELD, GROUPS: GROUPS, DEPTS: DEPTS, KPIS: KPIS, KEYS: KEYS, DEFAULTS: DEFAULTS, groupOf: groupOf, isLead: isLead,
     addDays: addDays, addMonths: addMonths, diffDays: diffDays, parseDate: parseDate, isExample: isExample, endOf: endOf, pkg: pkg, live: live, norm: norm,
-    MODS: MODS, VIEW: VIEW, lvl: lvl, TASK_TYPES: TASK_TYPES, TASK_MONTHS: TASK_MONTHS, TASK_YEAR: TASK_YEAR, readLists: readLists, readTasks: readTasks, filledTask: filled, taskSum: taskSum, taskMonth: taskMonth, readPay: readPay, paySum: paySum, monthKey: monthKey, monthLabel: monthLabel, monthNext: monthNext, ARCH: ARCH, payRows: payRows, readArchive: readArchive, payReset: payReset, payMerge: payMerge, ATT: ATT, parseTime: parseTime, attType: attType, staff: staff, readAtt: readAtt, isOff: isOff, attDays: attDays, attHours: attHours, attSum: attSum, IH: IH,
+    MODS: MODS, VIEW: VIEW, lvl: lvl, TASK_TYPES: TASK_TYPES, TASK_MONTHS: TASK_MONTHS, TASK_YEAR: TASK_YEAR, readLists: readLists, readTasks: readTasks, filledTask: filled, taskSum: taskSum, taskMonth: taskMonth, readPay: readPay, paySum: paySum, monthKey: monthKey, monthLabel: monthLabel, monthNext: monthNext, ARCH: ARCH, payRows: payRows, readArchive: readArchive, payReset: payReset, payCells: payCells, payMonthAt: payMonthAt, paySig: paySig, payMerge: payMerge, ATT: ATT, parseTime: parseTime, attType: attType, staff: staff, readAtt: readAtt, isOff: isOff, attDays: attDays, attHours: attHours, attSum: attSum, IH: IH,
     settings: settings, grade: grade, points: points, renewalItems: renewalItems, tally: tally, people: people, kpi: kpi };
 })();
 
@@ -513,7 +526,6 @@ var Api = (function () {
     fail(x.until ? msg + '. القسم اتقفل ' + PAY_WAIT + ' دقيقة' : msg + '. باقي ' + (PAY_TRIES - x.bad) + ' محاولات');
   }
   function payKey(st, me, p, x) { var k = st.uid() + st.uid(); st.payPass(k, { u: me.username, s: String(p.token || ''), v: x.ver }); return k; } // tied to this login session
-  function payReady(today, k) { return Core.addDays(today, 15) >= Core.monthNext(k) + '-01'; } // from the middle of the month
   function payCheck(st, me, p) {
     payOwner(st, me); var k = p.key && st.payPass(String(p.key)), x = st.pay();
     if (!k || k.u !== me.username || k.s !== String(p.token || '') || k.v !== x.ver) { var e = new Error('اكتب باسورد المرتبات'); e.user = true; e.code = 'pay'; throw e; }
@@ -522,14 +534,29 @@ var Api = (function () {
     st.paySave(k, Core.payRows(d, st.now())); var b = Core.readArchive(st.payArchive())[k], s = Core.paySum(d.people);
     need(d.people.length ? b && b.people.length === d.people.length && Math.abs(Core.paySum(b.people).net - s.net) < 1 : !b, 'الشهر متحفظش صح، ومفيش حاجة اتمسحت من الشيت. جرّب تاني');
   }
-  /* The month in the salary sheet was changed by hand: the numbers are still the old month's at that moment, so they are saved under it. */
+  /* The month cell in Summary is a switch. The salary sheet shows one month; every other month is stored whole, cells and formulas.
+     Order: store the month that is open, read it back, and only then put the chosen one in its place. payStep is set while the
+     sheet is half way, so a run that stops is never mistaken for the month's real numbers and the next run finishes it. */
+  function sameTab(a, b) { return !!a && !!b && JSON.stringify(a.c) === JSON.stringify(b.c); }
+  function sameTabs(a, b) { return !!a && !!b && a.length === b.length && a.every(function (t, i) { return t.name === b[i].name && sameTab(t, b[i]); }); }
+  function payStore(st, g, k) { var d = Core.readPay(g); d.month = Core.monthLabel(k); payKeep(st, d, k); st.payPut(k, g); need(sameTabs(st.payGet(k), g), 'الشهر متحفظش صح'); }
   function payMoved(st) {
-    var k = Core.monthKey(st.payMonth()), was = st.paySeen(); if (!k || k === was) return; if (!was) return st.paySeen(k);
-    var a = Core.readArchive(st.payArchive()), d = Core.readPay(st.payTabs()); if (Core.monthKey(d.month) !== k) return;
-    function key(l) { return l.map(function (p) { return [p.dept, p.name, p.net].join('|'); }).sort().join('\n'); }
-    if (k > was) { if (!a[was] && d.people.length) { d.month = Core.monthLabel(was); payKeep(st, d, was); } }
-    else if (a[k] && key(a[k].people) === key(d.people)) st.paySave(k, []); // moved back at once: the month is open again
-    st.paySeen(k);
+    for (var turn = 0; turn < 6; turn++) { // the month may be changed again while one is loading
+      var want = Core.monthKey(st.payMonth()), have = st.paySeen(), half = st.payStep(), was = null; if (!want) return; if (!have) return st.paySeen(want); if (want === have && !half) return;
+      st.payBusy(true);
+      if (!half) {
+        try {
+          was = st.payGrids(); if (st.payFresh() !== have + ':' + Core.paySig(was)) for (var i = 0; i < 3 && !sameTabs(st.payGet(have), was); i++) { payStore(st, was, have); was = st.payGrids(); }
+        } catch (e) { st.payBusy(false); st.payMonth(Core.monthLabel(have)); throw e; } // nothing was changed yet: stay on the month that is open
+        st.payStep(have);
+      }
+      var saved = st.payGet(want), from = saved, base; if (!saved) { base = st.payKeys().filter(function (k) { return k < want; }).sort().pop(); from = base ? st.payGet(base) : null; }
+      if (from) st.payLoad(from, was && function (tab) { // called just before a tab is replaced: something typed after the save goes to its own month
+        var at = was.map(function (t) { return t.name; }).indexOf(tab.name); if (at >= 0 && !sameTab(was[at], tab)) { was[at] = tab; payStore(st, was, have); }
+      });
+      if (!saved) st.payClear(); // a month opened for the first time: the latest month before it, without its own entries
+      st.payFresh(saved ? '' : want + ':' + Core.paySig(st.payGrids())); st.paySeen(want); st.payStep(''); st.payBusy(false);
+    }
   }
   function monthSum(l) {
     var s = Core.taskSum(l), who = {}, r3 = function (v) { return Math.round(v * 1000) / 1000; };
@@ -857,14 +884,11 @@ var Api = (function () {
     payLock: function (st, me, p) { payOwner(st, me); if (p.key) st.payPass(String(p.key), null); return {}; },
     payData: function (st, me, p) {
       payCheck(st, me, p);
-      var rev = st.rev ? st.rev('pay') : '', d = Core.readPay(st.payTabs()); d.rev = rev; d.at = st.now(); d.url = st.payUrl(); d.archive = st.payArchive(); d.archUrl = st.payArchUrl(); if (!st.paySeen()) st.paySeen(Core.monthKey(d.month)); return d;
-    },
-    payNext: function (st, me, p) { // closes the open month and gets the same sheet ready for the next one
-      payCheck(st, me, p); var d = Core.readPay(st.payTabs()), k = Core.monthKey(d.month); need(k, 'اختار الشهر في تبويب Summary الأول');
-      need(p.month === k, 'الشهر في الشيت اتغيّر. راجع القسم وجرّب تاني'); var nx = Core.monthNext(k); need(payReady(st.today(), k), 'لسه بدري على شهر ' + Core.monthLabel(nx));
-      if (st.payStep() !== k) { need(d.people.length, 'مفيش موظفين في الشيت'); st.payCopy(d.month); payKeep(st, d, k); st.payStep(k); } // a retry after a failure half way goes straight to clearing
-      st.payClear(Core.monthLabel(nx)); st.paySeen(nx); st.payStep(''); st.payMark();
-      return { month: nx, left: Core.readPay(st.payTabs()).people.filter(function (x) { return x.comm || x.bonus || x.ded; }).map(function (x) { return x.name + ' (' + x.dept + ')'; }) };
+      for (var i = 0; ; i++) { // a month being switched is never read half way
+        st.paySettle(); var on = st.payStep() + st.paySeen(), rev = st.rev ? st.rev('pay') : '', d = Core.readPay(st.payTabs());
+        if (on === st.payStep() + st.paySeen() && (!st.paySeen() || st.paySeen() === Core.monthKey(d.month))) break; need(i < 3, 'الشيت بيبدّل الشهر دلوقتي. جرّب تاني بعد ثواني');
+      }
+      d.rev = rev; d.at = st.now(); d.url = st.payUrl(); d.archive = st.payArchive(); return d;
     },
 
     users: function (st, me) { need(me.role === 'admin'); return { users: st.users().map(publicUser) }; },
@@ -920,7 +944,7 @@ var Api = (function () {
     if (u.mustChange && p.action !== 'password' && p.action !== 'logout') { var m = new Error('غيّر الباسورد المؤقت الأول'); m.user = true; m.code = 'password'; throw m; }
     return run(st, u, p);
   }
-  return { handle: handle, run: run, setPw: setPw, sync: sync, payReady: payReady, payMoved: payMoved, FLOW: REQ_FLOW };
+  return { handle: handle, run: run, setPw: setPw, sync: sync, payMoved: payMoved, FLOW: REQ_FLOW };
 })();
 
 /* ===== Google Sheet store + web entry points ===== */
@@ -994,8 +1018,8 @@ function onSheetChange(e) { // the graphic, motion and salary files only mark th
   var id = e && e.source ? e.source.getId() : '', links = JSON.parse(PropertiesService.getScriptProperties().getProperty('BOOKS') || '{}');
   for (var k in links) if (links[k].indexOf(id) >= 0) {
     CacheService.getScriptCache().put('rev:' + k, mark_(), 21600);
-    if (k === 'pay' && id === links.pay[0]) { // a month changed by hand is saved before its numbers are typed over
-      var lock = LockService.getScriptLock(); if (lock.tryLock(60000)) try { Api.payMoved(SheetStore()); SpreadsheetApp.flush(); CacheService.getScriptCache().put('rev:pay', mark_(), 21600); } finally { lock.releaseLock(); }
+    if (k === 'pay' && id === links.pay[0]) { // picking another month in Summary stores this one and brings that one
+      var lock = LockService.getScriptLock(); if (lock.tryLock(60000)) try { Api.payMoved(SheetStore()); } finally { lock.releaseLock(); }
     }
     return;
   }
@@ -1053,6 +1077,34 @@ function SheetStore() {
   function tz() { return zone || (zone = book().getSpreadsheetTimeZone()); }
   var books = JSON.parse(props.getProperty('BOOKS') || '{}'), openB = {}; // { graphic: [tasks, lists], motion: [tasks, lists], pay: [salaries, archive] }, filled by linkBooks; the archive is made by the script itself
   function other(k, i) { var id = (books[k] || [])[i]; if (!id) throw new Error('الشيت مش مربوط: ' + k); return openB[id] || (openB[id] = SpreadsheetApp.openById(id)); }
+  /* the archive file: tab Archive for the system to read, tab Cells with every month whole */
+  function archive() {
+    if (!books.pay[1]) { var b = SpreadsheetApp.create('Massar Salaries Archive (kept by the system)'); b.setSpreadsheetTimeZone(CFG.TZ); books.pay[1] = b.getId(); props.setProperty('BOOKS', JSON.stringify(books)); openB[b.getId()] = b; }
+    return other('pay', 1);
+  }
+  function cellTab() { var b = archive(), sh = b.getSheetByName('Cells'); if (!sh) { sh = b.insertSheet('Cells', b.getSheets().length); sh.getRange(1, 1, sh.getMaxRows(), 1).setNumberFormat('@'); sh.getRange(1, 1, 1, 4).setValues([['Month', 'Tab', 'Save', 'Cells']]); } return sh; }
+  function cellRows() { if (!books.pay[1]) return []; var sh = cellTab(), n = sh.getLastRow() - 1; return n < 1 ? [] : sh.getRange(2, 1, n, 3).getValues().map(function (r) { return r.map(String); }); }
+  function grid_(sh, z) { // a tab as values and as cells to store; the month cell is not part of it
+    var g = sh.getDataRange(), v = g.getValues(), c = v.map(function (r) { return r.slice(); }), at = Core.payMonthAt(v); if (at) c[at[0]][at[1]] = '';
+    return { name: sh.getName(), at: at, v: plain(v, z), c: Core.payCells(c, g.getFormulas()) };
+  }
+  function same_(now, c) { // rows below the stored ones may keep their empty formulas
+    var w = Math.max.apply(null, now.c.concat(c, [[]]).map(function (r) { return r.length; })), n = Math.max(now.c.length, c.length);
+    for (var i = 0; i < n; i++) for (var j = 0; j < w; j++) { var a = (now.c[i] || [])[j], b = (c[i] || [])[j]; if (a === undefined) a = ''; if (b === undefined) b = ''; if (i >= c.length && typeof a === 'string' && a[0] === '=') continue; if (JSON.stringify(a) !== JSON.stringify(b)) return false; }
+    return true;
+  }
+  function put_(sh, now, c) { // true when the tab already holds it; otherwise writes it and answers false, so it is read again
+    if (same_(now, c)) return true;
+    var n = Math.max(now.c.length, c.length), w = Math.max.apply(null, now.c.concat(c, [[]]).map(function (r) { return r.length; })), g = [];
+    if (sh.getMaxRows() < n) sh.insertRowsAfter(sh.getMaxRows(), n - sh.getMaxRows()); if (sh.getMaxColumns() < w) sh.insertColumnsAfter(sh.getMaxColumns(), w - sh.getMaxColumns());
+    for (var i = 0; i < n; i++) { g.push([]); for (var j = 0; j < w; j++) { var x = (c[i] || [])[j], o = (now.c[i] || [])[j]; if (i >= c.length && typeof o === 'string' && o[0] === '=') x = o; g[i].push(x === undefined ? '' : x && x.t ? new Date(x.t) : x); } }
+    function write(r0, c0, r1, c1) { // rows and columns from 0, end not included
+      if (r1 <= r0 || c1 <= c0) return; var a = sh.getRange(r0 + 1, c0 + 1, r1 - r0, c1 - c0), v = g.slice(r0, r1).map(function (r) { return r.slice(c0, c1); });
+      try { a.setValues(v); SpreadsheetApp.flush(); } catch (e) { var d = a.getDataValidations(); a.clearDataValidations().setValues(v); SpreadsheetApp.flush(); a.setDataValidations(d); } // a rule tightened later must not stop an older month
+    }
+    var m = now.at; if (!m) write(0, 0, n, w); else { write(0, 0, m[0], w); write(m[0], 0, m[0] + 1, m[1]); write(m[0], m[1] + 1, m[0] + 1, w); write(m[0] + 1, 0, n, w); }
+    return false;
+  }
   function plain(grid, z) { return grid.map(function (r) { return r.map(function (v) { return v instanceof Date ? Utilities.formatDate(v, z, 'yyyy-MM-dd') : v; }); }); }
   function attBook() { return att || (att = SpreadsheetApp.openById(attId)); }
   function ready() { return !!attId && !!book().getSheetByName(TABS.inhouse[0]); } // false until setup is run again after an update
@@ -1172,20 +1224,56 @@ function SheetStore() {
     payPass: function (k, v) { k = 'pay:' + k.slice(0, 100); if (v === undefined) { var s = cache.get(k); return s ? JSON.parse(s) : null; } if (v === null) cache.remove(k); else cache.put(k, JSON.stringify(v), CFG.PAY_SEC); },
     payTabs: function () { var b = other('pay', 0), z = b.getSpreadsheetTimeZone(); return b.getSheets().map(function (sh) { return { name: sh.getName(), v: plain(sh.getDataRange().getValues(), z) }; }); },
     payUrl: function () { return other('pay', 0).getUrl(); },
-    payMonth: function () { var v = other('pay', 0).getSheetByName('Summary').getRange(1, 1, 6, 9).getValues(); for (var i = 0; i < 5; i++) for (var j = 0; j < 9; j++) if (Core.norm(v[i][j]) === 'month') return plain([[v[i + 1][j]]], other('pay', 0).getSpreadsheetTimeZone())[0][0]; return ''; },
-    paySeen: function (k) { if (k === undefined) return props.getProperty('PAY_MONTH') || ''; props.setProperty('PAY_MONTH', k); },
+    payMonth: function (label) { // reads the month cell, or writes it
+      var b = other('pay', 0), sh = b.getSheetByName('Summary'), v = sh.getRange(1, 1, 7, 9).getValues(), at = Core.payMonthAt(v); if (!at) throw new Error('مش لاقي خانة الشهر في Summary');
+      if (label === undefined) return plain([[v[at[0]][at[1]]]], b.getSpreadsheetTimeZone())[0][0];
+      sh.getRange(at[0] + 1, at[1] + 1).setValue(label); SpreadsheetApp.flush();
+    },
+    payBusy: function (on) { // the month cell says Loading while its month is not in place yet
+      var sh = other('pay', 0).getSheetByName('Summary'), v = sh.getRange(1, 1, 7, 9).getValues(), at = Core.payMonthAt(v), c = sh.getRange(at[0] + 1, at[1] + 1); c.setNumberFormat(on ? '"Loading "@' : '@');
+      if (!on && typeof v[at[0]][at[1]] !== 'string') c.setValue(Core.monthLabel(Core.monthKey(plain([[v[at[0]][at[1]]]], other('pay', 0).getSpreadsheetTimeZone())[0][0]))); // a picked month that Sheets turned into a date
+      if (!on) { // the list never runs out: its last month adds the next twelve
+        var r = c.getDataValidation(), l = r && r.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST ? r.getCriteriaValues()[0].map(String) : [], k = Core.monthKey(l[l.length - 1]);
+        if (k && Core.monthKey(v[at[0]][at[1]]) === k) { for (var i = 0; i < 12; i++) l.push(Core.monthLabel(k = Core.monthNext(k))); c.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(l, true).setAllowInvalid(false).build()); }
+        cache.put('rev:pay', mark_(), 21600);
+      }
+      SpreadsheetApp.flush();
+    },
+    paySettle: function () { // finishes a month change that is waiting or stopped half way
+      var st = this; if (!st.payStep() && st.paySeen() === Core.monthKey(st.payMonth())) return;
+      var lock = LockService.getScriptLock(); if (lock.tryLock(90000)) try { Api.payMoved(SheetStore()); } finally { lock.releaseLock(); books = JSON.parse(props.getProperty('BOOKS') || '{}'); }
+    },
+    paySeen: function (k) { if (k === undefined) return props.getProperty('PAY_MONTH') || ''; props.setProperty('PAY_MONTH', k); }, // the month whose numbers are in the sheet
     payStep: function (k) { if (k === undefined) return props.getProperty('PAY_STEP') || ''; props.setProperty('PAY_STEP', k); },
-    payMark: function () { SpreadsheetApp.flush(); cache.put('rev:pay', mark_(), 21600); },
-    payCopy: function (label) { var b = other('pay', 0); b.copy(b.getName() + ' - ' + label + ' - Backup'); },
-    payArchUrl: function () { return (books.pay || [])[1] ? other('pay', 1).getUrl() : ''; },
+    payFresh: function (k) { if (k === undefined) return props.getProperty('PAY_FRESH') || ''; props.setProperty('PAY_FRESH', k); },
+    payGrids: function () { var b = other('pay', 0), z = b.getSpreadsheetTimeZone(); SpreadsheetApp.flush(); return b.getSheets().map(function (sh) { return grid_(sh, z); }); },
+    payKeys: function () { var o = {}; cellRows().forEach(function (r) { if (r[0]) o[r[0]] = 1; }); return Object.keys(o); },
+    payGet: function (key) {
+      var at = cellRows(), rows = []; at.forEach(function (r, i) { if (r[0] === key) rows.push(i); }); if (!rows.length) return null;
+      var sh = cellTab(), last = rows[rows.length - 1], first = last; while (first > 0 && at[first - 1][0] === key && at[first - 1][2] === at[last][2]) first--; // the newest save, if an older one is still there
+      return sh.getRange(first + 2, 4, last - first + 1, sh.getMaxColumns() - 3).getValues().map(function (r, i) { return { name: at[first + i][1], c: JSON.parse(r.filter(function (x) { return x !== ''; }).map(function (x) { return String(x).slice(1); }).join('')) }; });
+    },
+    payPut: function (key, tabs) { // the new save goes in first, then the older one goes
+      var sh = cellTab(), at = cellRows(), id = Utilities.getUuid(), rows = tabs.map(function (t) { var s = JSON.stringify(t.c), r = [key, t.name, id]; for (var i = 0; i < s.length; i += 45000) r.push('~' + s.slice(i, i + 45000)); return r; }), w = Math.max.apply(null, rows.map(function (r) { return r.length; }));
+      if (sh.getMaxColumns() < w) sh.insertColumnsAfter(sh.getMaxColumns(), w - sh.getMaxColumns()); if (sh.getMaxRows() < at.length + 1 + rows.length) sh.insertRowsAfter(sh.getMaxRows(), at.length + 1 + rows.length - sh.getMaxRows());
+      sh.getRange(at.length + 2, 1, rows.length, w).setNumberFormat('@').setValues(rows.map(function (r) { while (r.length < w) r.push(''); return r; })); SpreadsheetApp.flush();
+      for (var i = at.length - 1; i >= 0; i--) if (at[i][0] === key) { var e = i; while (i > 0 && at[i - 1][0] === key) i--; sh.deleteRows(i + 2, e - i + 1); }
+      SpreadsheetApp.flush();
+    },
+    payLoad: function (tabs, before) { // puts a stored month in the sheet; the month cell itself is left as it is
+      var b = other('pay', 0), z = b.getSpreadsheetTimeZone(), want = {}; tabs.forEach(function (t) { want[t.name] = t.c; if (!b.getSheetByName(t.name)) b.insertSheet(t.name); });
+      b.getSheets().forEach(function (sh) {
+        var now = grid_(sh, z), c = want[now.name], h; if (before) before(now);
+        if (!c) { h = Core.payReset(now.v, now.v.map(function (r) { return r.map(function () { return ''; }); })); if (!h) return; c = now.c.slice(0, h.row - 1); } // a tab that did not exist that month: no names in it
+        for (var turn = 0; turn < 2; turn++) { if (put_(sh, now, c)) return; SpreadsheetApp.flush(); now = grid_(sh, z); }
+        if (!same_(now, c)) throw new Error('تبويب مرجعش زي ما اتحفظ: ' + now.name);
+      });
+      SpreadsheetApp.flush();
+    },
     payArchive: function () { if (!(books.pay || [])[1]) return []; var b = other('pay', 1), sh = b.getSheets()[0]; return sh.getLastRow() < 2 ? [] : plain(sh.getDataRange().getValues(), b.getSpreadsheetTimeZone()); },
     paySave: function (key, rows) { // the new rows go in first, then the old ones of the same month go
       var W = Core.ARCH.length, b;
-      if (!books.pay[1]) {
-        b = SpreadsheetApp.create('Massar Salaries Archive'); b.setSpreadsheetTimeZone(CFG.TZ); books.pay[1] = b.getId(); props.setProperty('BOOKS', JSON.stringify(books)); openB[b.getId()] = b;
-        ScriptApp.newTrigger('onSheetChange').forSpreadsheet(b.getId()).onChange().create();
-      }
-      b = other('pay', 1); var sh = b.getSheets()[0]; if (!sh.getLastRow()) { sh.setName('Archive'); sh.getRange(1, 1, sh.getMaxRows(), 1).setNumberFormat('@'); sh.getRange(1, 1, 1, W).setValues([Core.ARCH]); sh.setFrozenRows(1); }
+      b = archive(); var sh = b.getSheets()[0]; if (!sh.getLastRow()) { sh.setName('Archive'); sh.getRange(1, 1, sh.getMaxRows(), 1).setNumberFormat('@'); sh.getRange(1, 1, 1, W).setValues([Core.ARCH]); sh.setFrozenRows(1); }
       var last = sh.getLastRow(), old = last > 1 ? plain(sh.getRange(2, 1, last - 1, 1).getValues(), CFG.TZ) : [];
       if (rows.length) {
         if (sh.getMaxRows() < last + rows.length) sh.insertRowsAfter(sh.getMaxRows(), last + rows.length - sh.getMaxRows());
@@ -1194,20 +1282,15 @@ function SheetStore() {
       for (var i = old.length - 1; i >= 0; i--) if (Core.monthKey(old[i][0]) === key) { var e = i; while (i > 0 && Core.monthKey(old[i - 1][0]) === key) i--; sh.deleteRows(i + 2, e - i + 1); }
       SpreadsheetApp.flush();
     },
-    payClear: function (label) { // the month's own entries go; names, basic pay and formulas stay; the month changes last
-      var b = other('pay', 0), sum = null, plan = b.getSheets().map(function (sh) { var g = sh.getDataRange(), o = Core.payReset(g.getValues(), g.getFormulasR1C1()); if (!o && sh.getName() === 'Summary') sum = sh; return { sh: sh, o: o }; });
-      plan.forEach(function (t) {
-        if (t.o) t.o.ops.forEach(function (op) { op.set.forEach(function (s) { t.sh.getRange(s[0], op.col).setFormulaR1C1(s[1]); });
-          if (op.clear) { var r = t.o.row; op.set.concat([[t.o.row + t.o.n]]).forEach(function (s) { if (s[0] > r) t.sh.getRange(r, op.col, s[0] - r, 1).clearContent(); r = s[0] + 1; }); } }); // around the kept formulas, so a stop half way never loses one
+    payClear: function () { // the month's own entries go; names, positions, basic pay and formulas stay
+      other('pay', 0).getSheets().forEach(function (sh) {
+        var g = sh.getDataRange(), o = Core.payReset(g.getValues(), g.getFormulasR1C1());
+        if (o) o.ops.forEach(function (op) { op.set.forEach(function (s) { sh.getRange(s[0], op.col).setFormulaR1C1(s[1]); });
+          if (op.clear) { var r = o.row; op.set.concat([[o.row + o.n]]).forEach(function (s) { if (s[0] > r) sh.getRange(r, op.col, s[0] - r, 1).clearContent(); r = s[0] + 1; }); } }); // around the kept formulas, so a stop half way never loses one
       });
       SpreadsheetApp.flush();
-      var v = sum.getRange(1, 1, 6, 9).getValues(); for (var i = 0; i < 5; i++) for (var j = 0; j < 9; j++) if (Core.norm(v[i][j]) === 'month') {
-        var c = sum.getRange(i + 2, j + 1), r = c.getDataValidation();
-        if (r && r.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST) { var l = r.getCriteriaValues()[0].map(String); if (l.indexOf(label) < 0) c.setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(l.concat(label), true).setAllowInvalid(false).build()); }
-        c.setNumberFormat('@').setValue(label); SpreadsheetApp.flush(); return;
-      }
-      throw new Error('مش لاقي خانة الشهر في Summary');
-    }, ms: function () { return new Date().getTime(); },
+    },
+ms: function () { return new Date().getTime(); },
     syncStaff: syncStaff, refreshStaff: function () { syncStaff(Core.staff(Core.people({ people: this.people(), clients: list('clients') }))); },
     nextId: function (t, pre) {
       var m = 0; list(t).forEach(function (r) { var x = String(r.id || ''); if (x.indexOf(pre) === 0) m = Math.max(m, parseInt(x.slice(pre.length), 10) || 0); });
@@ -1265,7 +1348,7 @@ function doPost(e) {
       return out_(alive ? { ok: true, rev: rv.rev || '', revs: { graphic: rv['rev:graphic'] || '', motion: rv['rev:motion'] || '', pay: rv['rev:pay'] || '' } } : { ok: false, code: 'auth', error: 'سجّل دخولك من جديد' });
     }
     var st = SheetStore();
-    var reads = { kpi: 1, users: 1, logout: 1, team: 1, teamYear: 1, payState: 1, payData: 1, payLock: 1 }, quiet = { data: 1, login: 1, password: 1, paySet: 1, payOpen: 1, payNext: 1 };
+    var reads = { kpi: 1, users: 1, logout: 1, team: 1, teamYear: 1, payState: 1, payData: 1, payLock: 1 }, quiet = { data: 1, login: 1, password: 1, paySet: 1, payOpen: 1 };
     if (p.action === 'data' && st.synced()) st.skipSync = true; // renewals were checked seconds ago: plain read, no lock
     else if (!reads[p.action]) {
       lock = LockService.getScriptLock();

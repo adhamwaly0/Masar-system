@@ -352,10 +352,23 @@ var Core = (function () {
       for (i = hr + 1; i < v.length; i++) if (f[i][c]) { cnt[f[i][c]] = (cnt[f[i][c]] || 0) + 1; if (!best || cnt[f[i][c]] > cnt[best]) best = f[i][c]; }
       if (best && cnt[best] > 1 && cnt[best] * 2 > named) { for (i = hr + 1; i < v.length; i++) if (f[i][c] !== best && (f[i][c] || !blank(v[i][c]) || !blank(v[i][nc]))) set.push([i + 1, best]); if (set.length) ops.push({ col: c + 1, clear: false, set: set }); return; }
       if (k === 'earned' || k === 'net') return;
-      var typed = false; for (i = hr + 1; i < v.length; i++) { x = f[i][c]; if (!x) { if (!blank(v[i][c])) typed = true; continue; } y = /R(\[|\d|C)/.test(x) ? x.replace(/[+-]\s*\d+(\.\d+)?\s*$/, '') : ''; if (y !== x) typed = true; if (y) set.push([i + 1, y]); }
+      var typed = false; for (i = hr + 1; i < v.length; i++) { x = f[i][c]; if (!x) { if (!blank(v[i][c])) typed = true; continue; } y = /R(\[|\d|C)|[A-Z]\$?\d/.test(x) ? x.replace(/[+-]\s*\d+(\.\d+)?\s*$/, '') : ''; if (y !== x) typed = true; if (y) set.push([i + 1, y]); }
       if (typed) ops.push({ col: c + 1, clear: true, set: set });
     });
     return { row: hr + 2, n: n, ops: ops };
+  }
+  /* What was typed or written in a tab, cell by cell: formulas as they are, typed text safe to write back ('…), dates as {t}. */
+  function payCells(v, f) {
+    var w = 0, out = v.map(function (r, i) { return r.map(function (x, j) {
+      var y = f[i][j] || (x instanceof Date ? { t: x.getTime() } : typeof x === 'string' && (/^[=+\-']/.test(x) || /\d/.test(x) || /^(true|false)$/i.test(x)) ? "'" + x : x === null || x === undefined ? '' : x); if (y !== '') w = Math.max(w, j + 1); return y; }); });
+    while (out.length && out[out.length - 1].every(function (x) { return x === ''; })) out.pop();
+    return out.map(function (r) { return r.slice(0, w); });
+  }
+  function payMonthAt(v) { // the month cell of the Summary tab, [row, column] from 0
+    for (var i = 0; i < Math.min(6, v.length - 1); i++) { var h = v[i].map(norm); if (h.indexOf('month') >= 0 && h.indexOf('days per month') >= 0) return [i + 1, h.indexOf('month')]; } return null;
+  }
+  function paySig(tabs) { // a short fingerprint, to tell a month nobody has touched
+    var s = JSON.stringify(tabs.map(function (t) { return [t.name, t.c]; })), a = 5381, b = 52711; for (var i = 0; i < s.length; i++) { a = (a * 33 ^ s.charCodeAt(i)) >>> 0; b = (b * 31 + s.charCodeAt(i)) >>> 0; } return s.length + '.' + a + '.' + b;
   }
   function payMerge(months) { // several months in one list: one entry per person and department, amounts added up
     var by = {}, out = []; months.forEach(function (d) { d.people.forEach(function (p) {
@@ -370,7 +383,7 @@ var Core = (function () {
 
   return { F: F, FIELD: FIELD, GROUPS: GROUPS, DEPTS: DEPTS, KPIS: KPIS, KEYS: KEYS, DEFAULTS: DEFAULTS, groupOf: groupOf, isLead: isLead,
     addDays: addDays, addMonths: addMonths, diffDays: diffDays, parseDate: parseDate, isExample: isExample, endOf: endOf, pkg: pkg, live: live, norm: norm,
-    MODS: MODS, VIEW: VIEW, lvl: lvl, TASK_TYPES: TASK_TYPES, TASK_MONTHS: TASK_MONTHS, TASK_YEAR: TASK_YEAR, readLists: readLists, readTasks: readTasks, filledTask: filled, taskSum: taskSum, taskMonth: taskMonth, readPay: readPay, paySum: paySum, monthKey: monthKey, monthLabel: monthLabel, monthNext: monthNext, ARCH: ARCH, payRows: payRows, readArchive: readArchive, payReset: payReset, payMerge: payMerge, ATT: ATT, parseTime: parseTime, attType: attType, staff: staff, readAtt: readAtt, isOff: isOff, attDays: attDays, attHours: attHours, attSum: attSum, IH: IH,
+    MODS: MODS, VIEW: VIEW, lvl: lvl, TASK_TYPES: TASK_TYPES, TASK_MONTHS: TASK_MONTHS, TASK_YEAR: TASK_YEAR, readLists: readLists, readTasks: readTasks, filledTask: filled, taskSum: taskSum, taskMonth: taskMonth, readPay: readPay, paySum: paySum, monthKey: monthKey, monthLabel: monthLabel, monthNext: monthNext, ARCH: ARCH, payRows: payRows, readArchive: readArchive, payReset: payReset, payCells: payCells, payMonthAt: payMonthAt, paySig: paySig, payMerge: payMerge, ATT: ATT, parseTime: parseTime, attType: attType, staff: staff, readAtt: readAtt, isOff: isOff, attDays: attDays, attHours: attHours, attSum: attSum, IH: IH,
     settings: settings, grade: grade, points: points, renewalItems: renewalItems, tally: tally, people: people, kpi: kpi };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
