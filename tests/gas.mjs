@@ -52,8 +52,9 @@ export function world() {
   return { attSheets, triggers, ctx, cl, lists, sheets, props, cache, logs, clock, post: raw => JSON.parse(ctx.doPost({ postData: { contents: typeof raw === 'string' ? raw : JSON.stringify(raw) } })), tab: n => sheets.find(s => s.n === n) };
 }
 if (process.argv[1].endsWith('gas.mjs')) {
-  const w = world(); w.ctx.setup(); const pw = w.logs[1].match(/المؤقت: (\S+)/)[1]; w.ctx.setup(); assert.match(w.logs[3], /لم يتغير/); assert.equal(w.triggers.length, 2); assert.equal(w.attSheets.length, 2);
+  const w = world(); w.ctx.setup(); const pw = w.logs[1].match(/المؤقت: (\S+)/)[1]; w.ctx.setup(); assert.match(w.logs[3], /زي ما هي: admin/); assert.equal(w.triggers.length, 2); assert.equal(w.attSheets.length, 2);
   assert.equal(w.cl.at(2, 32), 'Graphic Team Leader'); assert.equal(w.cl.at(2, 33), 'Graphic Designer'); assert.equal(w.lists.at(1, 12), 'Graphic Designer');
+  { const x = world(); x.props['user:boss'] = JSON.stringify({ username: 'boss', role: 'admin', active: true, hash: 'h', ver: 1 }); x.ctx.setup(); assert(!x.props['user:admin'], 'setup adds no second admin'); }
   assert(!JSON.stringify(w.props).includes(pw), 'password is stored hashed');
   assert.equal(w.post('{}').code, 'auth'); assert.equal(w.post('not json').ok, false);
   let { token } = w.post({ action: 'login', username: 'admin', password: pw }); assert.equal(w.post({ action: 'data', token }).code, 'password');

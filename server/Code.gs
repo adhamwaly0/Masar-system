@@ -767,7 +767,8 @@ function setup() {
   var att = attendanceBook_(props); watchSheets_([ss, att]);
   SheetStore().refreshStaff();
   Logger.log('شيت الأذونات والغياب والريموت: ' + att.getUrl());
-  if (!props.getProperty('user:admin')) resetAdmin(); else Logger.log('الإعداد اتحدّث. يوزر admin موجود من قبل كده ولم يتغير.');
+  var admins = SheetStore().users().filter(function (u) { return u.role === 'admin' && u.active !== false; });
+  if (!admins.length) resetAdmin(); else Logger.log('الإعداد اتحدّث. يوزرات الإدارة زي ما هي: ' + admins.map(function (u) { return u.username; }).join('، '));
 }
 
 /* The sheet of permissions, absence and remote days. Created once; its link is kept in the script properties. */
