@@ -140,7 +140,7 @@ t('custom user: only the sections and companies the admin opened', () => {
   run(admin, 'userSave', { isNew: true, username: 'mb2', role: 'member', dept: 'mb', person: 'B2', password: '12345', perms: { kpi: 0 }, scope: ['Rayhana'] }); const mb = st.user('mb2');
   assert.deepEqual([...run(mb, 'data').clients.map(c => c.brand)], ['Three']); bad(() => run(mb, 'kpi', { from: '2026-12-01', to: '2026-12-31' }), /مش مسموح/); bad(() => run(mb, 'requestSave', { clientId: 'MS-003', group: 'account', title: 'x', due: '2026-12-30' }), /مش موجود/);
 });
-t('login: lockout, forced change, revoked sessions', () => {
+t('login: wrong passwords never lock the account, forced change, revoked sessions', () => {
   const st = MemStore(seed()), h = p => Api.handle(st, p); const u = { username: 'admin', name: 'A', role: 'admin', mustChange: true }; Api.setPw(st, u, 'temporary-pw'); st.saveUser(u);
   bad(() => h({ action: 'data' }), /سجّل/); bad(() => h({ action: 'login', username: 'admin', password: 'no' }), /غلط/); bad(() => h({ action: 'login', username: '__proto__', password: 'no' }), /غلط/);
   const { token } = h({ action: 'login', username: 'Admin', password: 'temporary-pw' });
@@ -148,7 +148,7 @@ t('login: lockout, forced change, revoked sessions', () => {
   const next = h({ action: 'password', token, old: 'temporary-pw', next: 'my-new-password' }).token;
   bad(() => h({ action: 'data', token }), /سجّل/); assert.ok(h({ action: 'data', token: next }).clients); bad(() => h({ action: 'constructor', token: next }), /غير معروف/);
   for (let i = 0; i < 6; i++) try { h({ action: 'login', username: 'admin', password: 'x' }); } catch {}
-  bad(() => h({ action: 'login', username: 'admin', password: 'my-new-password' }), /نص ساعة/);
+  assert.ok(h({ action: 'login', username: 'admin', password: 'my-new-password' }).token);
   bad(() => { const s2 = MemStore(seed()); Api.run(s2, { username: 'admin', role: 'admin', name: 'A' }, { action: 'userSave', isNew: true, username: 'x12', role: 'admin', password: '123' }); }, /4 حروف/);
 });
 console.log(n + ' passed');

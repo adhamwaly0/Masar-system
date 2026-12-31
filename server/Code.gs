@@ -716,11 +716,9 @@ var Api = (function () {
 
   function open(st, u) { var t = st.uid() + st.uid(); st.session(t, { u: u.username, v: u.ver }); return t; }
   function login(st, p) {
-    var name = clip(p.username, 40).toLowerCase(), tries = st.tries(name);
-    need(tries < 5, 'محاولات كتير غلط. جرّب تاني بعد نص ساعة');
+    var name = clip(p.username, 40).toLowerCase();
     var u = st.user(name), h = st.hash(String(p.password || '').slice(0, 200), u ? u.salt : 'x');
-    if (!u || u.active === false || u.hash !== h) { st.tries(name, tries + 1); fail('اليوزر أو الباسورد غلط'); }
-    st.tries(name, 0);
+    if (!u || u.active === false || u.hash !== h) fail('اليوزر أو الباسورد غلط');
     return { token: open(st, u), user: publicUser(u) };
   }
   function handle(st, p) {
