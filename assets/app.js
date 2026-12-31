@@ -56,7 +56,7 @@
   /* ---------- login ---------- */
   function login(msg) {
     var api = apiUrl();
-    $('#app').innerHTML = '<div class="gate"><div class="gate-brand"><img src="assets/logo-white.svg" alt="Massar Group"><p>سيستم القسم الفني</p></div><div class="gate-form">' +
+    $('#app').innerHTML = '<div class="gate"><div class="gate-brand"><img src="assets/logo-white.svg" alt="Massar Group"><p dir="ltr" lang="en">Technical System</p></div><div class="gate-form">' +
       (api ? '<form data-form="login"><h1>تسجيل الدخول</h1>' + (msg ? '<p class="err">' + h(msg) + '</p>' : '') + '<label>اليوزر<input name="username" dir="ltr" autocomplete="username" required></label><label>الباسورد<input name="password" type="password" dir="ltr" autocomplete="current-password" required></label><button class="btn">دخول</button></form>'
         : '<form data-form="connect"><h1>ربط السيستم بالشيت</h1><p>الصق لينك الـ Web app اللي طلعلك من Apps Script.</p><label>اللينك<input name="url" dir="ltr" placeholder="https://script.google.com/macros/s/…/exec" required></label><button class="btn">ربط</button></form>') +
       '<button class="link" data-act="demo">جرّب السيستم ببيانات وهمية</button>' + (api && !window.MASSAR_API ? '<button class="link" data-act="unlink">تغيير لينك الربط</button>' : '') + '</div></div>';
