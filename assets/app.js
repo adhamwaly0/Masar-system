@@ -447,6 +447,15 @@
     if (!out.length) throw new Error('مفيش صفوف فيها اسم عميل أو براند'); return out;
   }
   function sendRows(dry) { return call('importRows', { rows: impRows(), dry: dry, addPeople: S.imp.addPeople }); }
+  async function saveRows() { // small batches: Apps Script stops any single request after 6 minutes
+    var all = impRows(), sum = { added: 0, updated: 0 }, size = 30;
+    for (var i = 0; i < all.length; i += size) {
+      if (all.length > size) toast('بيحفظ ' + Math.min(i + size, all.length) + ' من ' + all.length + '… سيب الصفحة مفتوحة');
+      try { var r = await call('importRows', { rows: all.slice(i, i + size), dry: false, addPeople: S.imp.addPeople }); sum.added += r.added.length; sum.updated += r.updated.length; }
+      catch (e) { throw new Error(i ? 'الحفظ وقف بعد ' + i + ' صف من ' + all.length + ' (' + e.message + '). دوس حفظ تاني، اللي اتحفظ مش هيتكرر.' : e.message); }
+    }
+    return sum;
+  }
 
   function download(L, name) {
     var text = '\uFEFF' + L.map(function (r) { return r.map(function (c) { c = String(c); if (/^[=+\-@]/.test(c)) c = "'" + c; return '"' + c.replace(/"/g, '""') + '"'; }).join(','); }).join('\r\n');
@@ -480,7 +489,7 @@
     collect: function (e) { save('renewalSet', { id: e.dataset.id, collected: !!e.dataset.to }, 'اتحفظ'); }, delrenew: function (e) { confirmBox('تحذف سجل التجديد ده؟ هيخرج من حساب النسبة ومش هيرجع.', 'احذف', function () { save('renewalSet', { id: e.dataset.id, remove: true }, 'اتحذف'); }); },
     yes: function () { var f = S.yes; S.yes = null; if (f) f(); }, csv: function () { if (S.kpi) csvOut(); },
     closekpi: function () { var p = period(S.per); if (p[1] >= S.data.today) return confirmBox('الفترة لسه مخلصتش. تعتمد النتايج لحد دلوقتي؟', 'اعتمد', go); go(); function go() { act(async function () { var r = await call('kpiClose', { from: p[0], to: p[1] }); close(); S.kpi = null; S.kpiKey = ''; await refresh(); toast('اتحفظت نتايج ' + r.count + ' شخص في تبويب KPI History'); }); } },
-    dry: function () { act(async function () { S.imp.plan = await sendRows(true); render(); }); }, commit: function () { act(async function () { var r = await sendRows(false); S.imp = null; S.kpi = null; S.view = 'clients'; await refresh(); toast('اتضاف ' + r.added.length + ' واتحدّث ' + r.updated.length); }); },
+    dry: function () { act(async function () { S.imp.plan = await sendRows(true); render(); }); }, commit: function () { act(async function () { var r = await saveRows(); S.imp = null; S.kpi = null; S.view = 'clients'; await refresh(); toast('اتضاف ' + r.added + ' واتحدّث ' + r.updated); }); },
     newuser: function () { userForm(); }, edituser: function (e) { userForm(e.dataset.id); }, deluser: function (e) { confirmBox('تحذف يوزر ' + e.dataset.id + '؟', 'احذف', function () { S.users = null; save('userDelete', { username: e.dataset.id }, 'اتحذف'); }); },
     savesettings: function () { var v = {}; $$('[data-k]').forEach(function (i) { if (String(S.data.settings[i.dataset.k]) !== i.value) v[i.dataset.k] = i.value; }); if (!Object.keys(v).length) return toast('مفيش تغيير'); save('settingsSave', { values: v }, 'اتحفظت الإعدادات'); },
     pw: function () { passwordForm(); }, logout: function () { act(async function () { try { await call('logout'); } finally { token(''); S.data = null; login(); } }); }
