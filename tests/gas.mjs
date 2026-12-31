@@ -101,7 +101,7 @@ if (process.argv[1].endsWith('gas.mjs')) {
     let t = call('team', { team: 'graphic' }); assert.equal(t.m, 0); assert.deepEqual(t.tasks.map(x => [x.row, x.who, x.kpi, x.done, x.late]), [[3, 'SHRBO', 8, true, false], [4, 'Haidi', 15, false, true], [8, 'Haidi', 6, true, false], [9, 'Haidi', 99, true, false]]); assert.equal(t.tasks[0].date, '2026-12-20'); assert.equal(t.tasks[0].due, '2026-12-22');
     assert.deepEqual(call('teamYear', { team: 'graphic' }).months[0], { tasks: 4, done: 3, kpi: 113, who: { SHRBO: 8, Haidi: 105 } }); assert.equal(call('team', { team: 'motion', m: 5 }).tasks.length, 0);
     const p0 = w.post({ action: 'pulse', token }); w.ctx.onSheetChange({ source: { getId: () => 'GL' } }); const p1 = w.post({ action: 'pulse', token }); assert.equal(p1.rev, p0.rev); assert.notEqual(p1.revs.graphic, p0.revs.graphic); assert.equal(p1.revs.motion, p0.revs.motion); assert.equal(p1.revs.pay, p0.revs.pay);
-    gl.put(3, 7, 10); assert.equal(call('team', { team: 'graphic' }).tasks[0].kpi, 40); w.ctx.onSheetChange({ source: { getId: () => 'G' } }); assert.equal(call('teamYear', { team: 'graphic' }).months[0].kpi, 145);
+    gl.put(3, 7, 10); assert.equal(call('team', { team: 'graphic' }).tasks[0].kpi, 40); assert.equal(call('teamYear', { team: 'graphic' }).months[0].kpi, 145);
     // salaries: owner only, second password, limited tries, nothing read before it
     const bad = (p, re) => { const r = w.post({ token, ...p }); assert.equal(r.ok, false); assert.match(r.error, re); return r; };
     assert.equal(w.post({ action: 'payState', token: t2 }).ok, false); assert.equal(w.post({ action: 'data', token: t2 }).pay, false); assert.equal(w.post({ action: 'team', team: 'graphic', token: t2 }).ok, false);

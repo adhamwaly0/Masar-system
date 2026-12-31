@@ -235,7 +235,7 @@ function SheetStore() {
       return hit.map(function (i) { return { n: i + 3, v: plain([v[i]], z)[0], k: k[i - first] }; });
     },
     teamUrls: function (t) { return [other(t, 0).getUrl(), other(t, 1).getUrl()]; },
-    memo: function (key, rev, make) { var c = cache.get('memo:' + key), o = c && JSON.parse(c); if (o && o.rev === rev) return o.d; var d = make(); try { cache.put('memo:' + key, JSON.stringify({ rev: rev, d: d }), 1800); } catch (e) { /* over the cache's size: read again next time */ } return d; },
+    kept: function (k) { var c = cache.get('keep:' + k); return c ? JSON.parse(c) : null; }, keep: function (k, v) { try { cache.put('keep:' + k, JSON.stringify(v), 900); } catch (e) { /* over the cache's size: read again next time */ } },
     payOwner: function () { return props.getProperty('PAY_OWNER') || ''; },
     pay: function () { return JSON.parse(props.getProperty('PAY') || '{}'); }, savePay: function (x) { props.setProperty('PAY', JSON.stringify(x)); },
     payPass: function (k, v) { k = 'pay:' + k.slice(0, 100); if (v === undefined) { var s = cache.get(k); return s ? JSON.parse(s) : null; } if (v === null) cache.remove(k); else cache.put(k, JSON.stringify(v), CFG.PAY_SEC); },

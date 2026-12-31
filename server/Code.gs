@@ -463,6 +463,11 @@ var Api = (function () {
     fail(x.until ? msg + '. القسم اتقفل ' + PAY_WAIT + ' دقيقة' : msg + '. باقي ' + (PAY_TRIES - x.bad) + ' محاولات');
   }
   function payKey(st, me, p, x) { var k = st.uid() + st.uid(); st.payPass(k, { u: me.username, s: String(p.token || ''), v: x.ver }); return k; } // tied to this login session
+  function monthSum(l) {
+    var s = Core.taskSum(l), who = {}, r3 = function (v) { return Math.round(v * 1000) / 1000; };
+    l.forEach(function (x) { if (x.done && x.who) who[x.who] = r3((who[x.who] || 0) + (x.kpi || 0)); });
+    return { tasks: s.tasks, done: s.done, kpi: r3(s.kpi), who: who };
+  }
   function teamOf(st, me, p) { need(Core.VIEW[p.team] && lvl(me, p.team)); need(st.hasBook(p.team), 'الشيت لسه مش مربوط'); return p.team; }
 
   var H = {
@@ -756,19 +761,18 @@ var Api = (function () {
     /* ---- graphic and motion: read only, straight from the team's sheet ---- */
     team: function (st, me, p) {
       var t = teamOf(st, me, p), today = st.today(), m = p.m === undefined || p.m === '' ? Core.taskMonth(today) : +p.m; need(m >= 0 && m < 12 && m === Math.floor(m), 'الشهر غير صحيح');
-      var rev = st.rev ? st.rev(t) : '', lists = Core.readLists(st.teamLists(t));
-      return { team: t, m: m, rev: rev, today: today, at: st.now(), people: lists.people, tasks: Core.readTasks(st.teamRows(t, m), lists, today), urls: me.role === 'admin' ? st.teamUrls(t) : [] };
+      var rev = st.rev ? st.rev(t) : '', lists = Core.readLists(st.teamLists(t)), tasks = Core.readTasks(st.teamRows(t, m), lists, today), y = st.kept('year:' + t);
+      if (y && y.till > st.ms()) { y.months[m] = monthSum(tasks); st.keep('year:' + t, y); } // the month just read is up to date in the year too
+      return { team: t, m: m, rev: rev, today: today, at: st.now(), people: lists.people, tasks: tasks, urls: me.role === 'admin' ? st.teamUrls(t) : [] };
     },
-    teamYear: function (st, me, p) { // points per month and person; kept until the sheet changes
-      var t = teamOf(st, me, p);
-      return st.memo('year:' + t, st.rev ? st.rev(t) : '', function () {
+    teamYear: function (st, me, p) { // points per month and person. Reading 12 tabs is slow, so the other months are read again every 10 minutes
+      var t = teamOf(st, me, p), y = st.kept('year:' + t);
+      if (!y || !(y.till > st.ms())) {
         var lists = Core.readLists(st.teamLists(t));
-        return { team: t, months: Core.TASK_MONTHS.map(function (_, m) {
-          var l = Core.readTasks(st.teamRows(t, m), lists, st.today()), s = Core.taskSum(l), who = {};
-          l.forEach(function (x) { if (x.done && x.who) who[x.who] = Math.round(((who[x.who] || 0) + (x.kpi || 0)) * 1000) / 1000; });
-          return { tasks: s.tasks, done: s.done, kpi: Math.round(s.kpi * 1000) / 1000, who: who };
-        }) };
-      });
+        y = { months: Core.TASK_MONTHS.map(function (_, m) { return monthSum(Core.readTasks(st.teamRows(t, m), lists, st.today())); }), till: st.ms() + 600000 };
+        st.keep('year:' + t, y);
+      }
+      return { team: t, months: y.months };
     },
 
     /* ---- salaries: one account only, behind a second password. Nothing is read from the sheet before it is accepted. ---- */
@@ -1082,7 +1086,7 @@ function SheetStore() {
       return hit.map(function (i) { return { n: i + 3, v: plain([v[i]], z)[0], k: k[i - first] }; });
     },
     teamUrls: function (t) { return [other(t, 0).getUrl(), other(t, 1).getUrl()]; },
-    memo: function (key, rev, make) { var c = cache.get('memo:' + key), o = c && JSON.parse(c); if (o && o.rev === rev) return o.d; var d = make(); try { cache.put('memo:' + key, JSON.stringify({ rev: rev, d: d }), 1800); } catch (e) { /* over the cache's size: read again next time */ } return d; },
+    kept: function (k) { var c = cache.get('keep:' + k); return c ? JSON.parse(c) : null; }, keep: function (k, v) { try { cache.put('keep:' + k, JSON.stringify(v), 900); } catch (e) { /* over the cache's size: read again next time */ } },
     payOwner: function () { return props.getProperty('PAY_OWNER') || ''; },
     pay: function () { return JSON.parse(props.getProperty('PAY') || '{}'); }, savePay: function (x) { props.setProperty('PAY', JSON.stringify(x)); },
     payPass: function (k, v) { k = 'pay:' + k.slice(0, 100); if (v === undefined) { var s = cache.get(k); return s ? JSON.parse(s) : null; } if (v === null) cache.remove(k); else cache.put(k, JSON.stringify(v), CFG.PAY_SEC); },

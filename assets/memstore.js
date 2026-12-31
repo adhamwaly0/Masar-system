@@ -23,7 +23,7 @@ function MemStore(seed) {
     // db.teams: { graphic: { lists: grid, months: { 0: rows } } }, db.pay: [{ name, v: grid }]
     hasBook: function (k) { return k === 'pay' ? !!db.pay : !!(db.teams && db.teams[k]); },
     teamLists: function (t) { return db.teams[t].lists; }, teamRows: function (t, m) { return db.teams[t].months[m] || []; }, teamUrls: function () { return []; },
-    memo: function (k, r, make) { return make(); }, payOwner: function () { return db.payOwner || ''; }, payTabs: function () { return db.pay; }, payUrl: function () { return ''; },
+    kept: function () { return null; }, keep: function () {}, payOwner: function () { return db.payOwner || ''; }, payTabs: function () { return db.pay; }, payUrl: function () { return ''; },
     pay: function () { return JSON.parse(JSON.stringify(db.payPw || {})); }, savePay: function (x) { db.payPw = JSON.parse(JSON.stringify(x)); },
     payPass: function (k, v) { if (v === undefined) return pass[k] || null; if (v === null) delete pass[k]; else pass[k] = v; }, ms: function () { return db.ms || Date.now(); }
   };
