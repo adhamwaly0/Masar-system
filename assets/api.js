@@ -154,7 +154,7 @@ var Api = (function () {
       st.payBusy(true);
       if (!half) {
         try {
-          was = st.payGrids(); if (st.payFresh() !== have + ':' + Core.paySig(was)) for (var i = 0; i < 3 && !sameTabs(st.payGet(have), was); i++) { payStore(st, was, have); was = st.payGrids(); }
+          was = st.payGrids(); if (st.payFresh() !== have + ':' + Core.paySig(was) && !sameTabs(st.payGet(have), was)) payStore(st, was, have);
         } catch (e) { st.payBusy(false); st.payMonth(Core.monthLabel(have)); throw e; } // nothing was changed yet: stay on the month that is open
         st.payStep(have);
       }

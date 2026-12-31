@@ -546,7 +546,7 @@ var Api = (function () {
       st.payBusy(true);
       if (!half) {
         try {
-          was = st.payGrids(); if (st.payFresh() !== have + ':' + Core.paySig(was)) for (var i = 0; i < 3 && !sameTabs(st.payGet(have), was); i++) { payStore(st, was, have); was = st.payGrids(); }
+          was = st.payGrids(); if (st.payFresh() !== have + ':' + Core.paySig(was) && !sameTabs(st.payGet(have), was)) payStore(st, was, have);
         } catch (e) { st.payBusy(false); st.payMonth(Core.monthLabel(have)); throw e; } // nothing was changed yet: stay on the month that is open
         st.payStep(have);
       }
@@ -1093,13 +1093,14 @@ function SheetStore() {
     for (var i = 0; i < n; i++) for (var j = 0; j < w; j++) { var a = (now.c[i] || [])[j], b = (c[i] || [])[j]; if (a === undefined) a = ''; if (b === undefined) b = ''; if (i >= c.length && typeof a === 'string' && a[0] === '=') continue; if (JSON.stringify(a) !== JSON.stringify(b)) return false; }
     return true;
   }
-  function put_(sh, now, c) { // true when the tab already holds it; otherwise writes it and answers false, so it is read again
+  function put_(sh, now, c, quick) { // true when the tab already holds it; otherwise writes it and answers false, so it is read again
     if (same_(now, c)) return true;
     var n = Math.max(now.c.length, c.length), w = Math.max.apply(null, now.c.concat(c, [[]]).map(function (r) { return r.length; })), g = [];
     if (sh.getMaxRows() < n) sh.insertRowsAfter(sh.getMaxRows(), n - sh.getMaxRows()); if (sh.getMaxColumns() < w) sh.insertColumnsAfter(sh.getMaxColumns(), w - sh.getMaxColumns());
     for (var i = 0; i < n; i++) { g.push([]); for (var j = 0; j < w; j++) { var x = (c[i] || [])[j], o = (now.c[i] || [])[j]; if (i >= c.length && typeof o === 'string' && o[0] === '=') x = o; g[i].push(x === undefined ? '' : x && x.t ? new Date(x.t) : x); } }
     function write(r0, c0, r1, c1) { // rows and columns from 0, end not included
       if (r1 <= r0 || c1 <= c0) return; var a = sh.getRange(r0 + 1, c0 + 1, r1 - r0, c1 - c0), v = g.slice(r0, r1).map(function (r) { return r.slice(c0, c1); });
+      if (quick) { a.setValues(v); return; }
       try { a.setValues(v); SpreadsheetApp.flush(); } catch (e) { var d = a.getDataValidations(); a.clearDataValidations().setValues(v); SpreadsheetApp.flush(); a.setDataValidations(d); } // a rule tightened later must not stop an older month
     }
     var m = now.at; if (!m) write(0, 0, n, w); else { write(0, 0, m[0], w); write(m[0], 0, m[0] + 1, m[1]); write(m[0], m[1] + 1, m[0] + 1, w); write(m[0] + 1, 0, n, w); }
@@ -1261,14 +1262,17 @@ function SheetStore() {
       SpreadsheetApp.flush();
     },
     payLoad: function (tabs, before) { // puts a stored month in the sheet; the month cell itself is left as it is
-      var b = other('pay', 0), z = b.getSpreadsheetTimeZone(), want = {}; tabs.forEach(function (t) { want[t.name] = t.c; if (!b.getSheetByName(t.name)) b.insertSheet(t.name); });
-      b.getSheets().forEach(function (sh) {
-        var now = grid_(sh, z), c = want[now.name], h; if (before) before(now);
+      var b = other('pay', 0), z = b.getSpreadsheetTimeZone(), want = {}, wrote = []; tabs.forEach(function (t) { want[t.name] = t.c; if (!b.getSheetByName(t.name)) b.insertSheet(t.name); });
+      b.getSheets().map(function (sh) { return [sh, grid_(sh, z)]; }).forEach(function (t) { // all read first, so the writes follow each other in about a second
+        var sh = t[0], now = t[1], c = want[now.name], h; if (before) before(now);
         if (!c) { h = Core.payReset(now.v, now.v.map(function (r) { return r.map(function () { return ''; }); })); if (!h) return; c = now.c.slice(0, h.row - 1); } // a tab that did not exist that month: no names in it
-        for (var turn = 0; turn < 2; turn++) { if (put_(sh, now, c)) return; SpreadsheetApp.flush(); now = grid_(sh, z); }
-        if (!same_(now, c)) throw new Error('تبويب مرجعش زي ما اتحفظ: ' + now.name);
+        if (!put_(sh, now, c, true)) wrote.push([sh, c]);
       });
-      SpreadsheetApp.flush();
+      try { SpreadsheetApp.flush(); } catch (e) { /* a cell's rule refused a value: the tab is written again below without the rule */ }
+      wrote.forEach(function (t) { // read back, and written again where it is not the same
+        var now = grid_(t[0], z); for (var turn = 0; turn < 2; turn++) { if (put_(t[0], now, t[1])) return; now = grid_(t[0], z); }
+        if (!same_(now, t[1])) throw new Error('تبويب مرجعش زي ما اتحفظ: ' + now.name);
+      });
     },
     payArchive: function () { if (!(books.pay || [])[1]) return []; var b = other('pay', 1), sh = b.getSheets()[0]; return sh.getLastRow() < 2 ? [] : plain(sh.getDataRange().getValues(), b.getSpreadsheetTimeZone()); },
     paySave: function (key, rows) { // the new rows go in first, then the old ones of the same month go
