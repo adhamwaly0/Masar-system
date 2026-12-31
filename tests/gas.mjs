@@ -136,6 +136,9 @@ if (process.argv[1].endsWith('gas.mjs')) {
       // the save fails: nothing in the sheet changes and the month cell goes back
       const keep = shot(), A = w.files.ARCH.getSheets()[0], gr = A.getRange; ops.write(6, 7, 333); A.getRange = () => { throw new Error('quota'); }; sum.put(3, 2, 'December 2026'); assert.throws(ev, /quota/); A.getRange = gr; assert.equal(sum.at(3, 2), 'January 2027'); assert.equal(ops.at(6, 7), 333); assert.equal(w.props.PAY_MONTH, '2027-01'); pick('December 2026'); assert.equal(shot(), dec2); pick('January 2027'); assert.equal(ops.at(6, 7), 333); assert.notEqual(keep, shot());
       pick(''); assert.equal(w.props.PAY_MONTH, '2027-01'); assert.equal(ops.at(6, 7), 333); w.ctx.linkBooks({ pay: ['PAY'] }); assert.equal(JSON.parse(w.props.BOOKS).pay[1], 'ARCH'); assert(!JSON.stringify([w.cache, w.logs]).includes('ZED')); pick('January 2027');
+      // any month but a filled one starts with people and basic only: skipped ahead, or earlier than everything stored
+      for (const m of ['June 2027', 'October 2026']) { pick(m); assert(ops.at(6, 2) && ops.at(6, 4), 'people and basic stay'); for (let r = 5; r < 9; r++) assert.equal(r === 5 ? ops.f['5,7'] : ops.at(r, 7), r === 5 ? '=SUM(G6:G7)*0.3' : '', m + ' starts without commission'); }
+      pick('January 2027'); assert.equal(ops.at(6, 7), 333, 'a filled month is not cleared when picked again');
     }
   }
   call('userDelete', { username: 'am1' }); assert.equal(w.post({ action: 'data', token: t2 }).code, 'auth');
